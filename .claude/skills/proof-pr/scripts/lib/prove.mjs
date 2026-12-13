@@ -23,6 +23,30 @@ const VERDICTS = {
   'setup-failed': ['SETUP FAILED', 'Setting up the project failed, so the test did not run.'],
 };
 
+// Lines that name a failing test, for the common test tools.
+const FAIL_LINES = [
+  /^\s*not ok \d+ - (.+?)(?:\s+# .*)?$/, // TAP: node --test outside a terminal, tape
+  /^\s*✖ (.+?)(?: \(\d+(?:\.\d+)?m?s\))?$/, // node --test in a terminal
+  /^\s*[✕×] (.+?)(?: \(\d+(?:\.\d+)? ?m?s\))?$/, // jest, vitest
+  /^FAILED (\S+)/, // pytest
+  /^--- FAIL: (\S+)/, // go test
+];
+
+/** The names of the tests that failed, so reviewers do not have to dig through the output. */
+export function failingTests(output) {
+  const names = [];
+  for (const raw of output.split('\n')) {
+    for (const re of FAIL_LINES) {
+      const m = re.exec(raw.replace(/\r$/, ''));
+      if (!m) continue;
+      const name = m[1].trim();
+      if (name && !/^failing tests:?$/i.test(name) && !names.includes(name)) names.push(name);
+      break;
+    }
+  }
+  return names;
+}
+
 const passed = (r) => r && !r.timedOut && r.code === 0;
 const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
 
@@ -110,6 +134,18 @@ export function prove(cwd, opts = {}) {
   if (bring.length) facts.push(`- Test files from this PR, copied into the old code: ${bring.map(codeSpan).join(', ')}`);
   if (wt.linked.length) facts.push(`- Linked from the project folder (the same for both): ${wt.linked.map(codeSpan).join(', ')}`);
 
+  const failLines = [];
+  for (const [side, label] of [
+    [before, 'Failing on the old code'],
+    [after, 'Failing with this PR'],
+  ]) {
+    if (!side.run || passed(side.run)) continue;
+    const names = failingTests(wt.clean(side.run.output));
+    if (!names.length) continue;
+    const shown = names.slice(0, 8).map(codeSpan).join(', ');
+    failLines.push(`- ${label} (${names.length}): ${shown}${names.length > 8 ? `, and ${names.length - 8} more` : ''}`);
+  }
+
   const inner = [
     ...facts,
     '',
@@ -117,6 +153,7 @@ export function prove(cwd, opts = {}) {
     '|---|---|---|',
     `| Before | ${baseLabel(baseRef, ch.baseSha, codeSpan)} | ${resultCell(before)} |`,
     `| After | this PR at ${codeSpan(short(ch.headSha))} | ${resultCell(after)} |`,
+    ...(failLines.length ? ['', ...failLines] : []),
     '',
     `**What this shows:** ${meaning}`,
     '',
