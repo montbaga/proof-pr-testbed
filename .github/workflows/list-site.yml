@@ -1,0 +1,52 @@
+# The listing robot. Gathers every open listing request (the "List my site for a signed stamp"
+# form) into one pull request that adds the addresses to tools/receipt-sites.json. See
+# tools/list-site.mjs.
+# - Runs when a request is opened, edited, reopened or closed, when the list changes on main, and
+#   when started by hand. Each run rebuilds the one pull request from the current list, so requests
+#   never conflict with each other.
+# - The script reads the requests itself through the GitHub API; no request text is put into a
+#   command.
+# - It checks each address, that it is not listed yet and that it inspects as Cleared (or Cleared
+#   with conditions), then replies on each request. It cannot merge.
+# - Needs Settings > Actions > General > Workflow permissions > "Allow GitHub Actions to create
+#   and approve pull requests".
+name: List a site
+
+on:
+  issues:
+    types: [opened, edited, reopened, closed]
+  push:
+    branches: [main]
+    paths: [tools/receipt-sites.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+# One run at a time, in order, because every run rewrites the same pull request.
+concurrency:
+  group: list-site
+  cancel-in-progress: false
+
+jobs:
+  queue:
+    # For requests, only those made with the form, and on an edit only when the text changed.
+    if: >-
+      github.event_name != 'issues' ||
+      (contains(github.event.issue.body, '### Network address') &&
+       (github.event.action != 'edited' || github.event.changes.body != null))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check every open request and update the shared pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/list-site.mjs
