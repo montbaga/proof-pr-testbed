@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { git, commonDir } from './git.mjs';
 import { parseRemote, getToken, makeApi, whoAmI, listComments, uploadImages, MARKER } from './github.mjs';
 import { parseGitLabRemote, getGitLabToken, makeGitLabApi, gitlabClient } from './gitlab.mjs';
+import { parseAzureRemote, getAzureToken, makeAzureApi, azureClient } from './azure.mjs';
 
 // One place that knows whether the project lives on GitHub or GitLab.
 
@@ -44,7 +45,21 @@ export function detect(root, env = process.env) {
       : parseRemote(url);
     return name ? { kind: 'github', ...name, display: `${name.owner}/${name.repo}`, label: 'PR', sign: '#' } : null;
   }
-  if (forced === 'gitlab' || env.GITLAB_CI === 'true' || /gitlab/i.test(url)) {
+  if (forced === 'azure' || (!forced && (env.TF_BUILD === 'True' || /dev\.azure\.com|visualstudio\.com/i.test(url)))) {
+    const parsed = parseAzureRemote(url);
+    const fromPipeline = env.SYSTEM_COLLECTIONURI && env.SYSTEM_TEAMPROJECT && env.BUILD_REPOSITORY_NAME;
+    const where = fromPipeline
+      ? {
+          collection: env.SYSTEM_COLLECTIONURI.replace(/\/?$/, '/'),
+          project: env.SYSTEM_TEAMPROJECT,
+          repo: env.BUILD_REPOSITORY_NAME,
+          host: new URL(env.SYSTEM_COLLECTIONURI).host,
+        }
+      : parsed;
+    if (!where) return null;
+    return { kind: 'azure', ...where, display: `${where.project}/${where.repo}`, label: 'pull request', sign: '!' };
+  }
+  if (forced === 'gitlab' || (!forced && (env.GITLAB_CI === 'true' || /gitlab/i.test(url)))) {
     const parsed = parseGitLabRemote(url);
     const path = env.CI_PROJECT_PATH ?? parsed?.path;
     const host = env.CI_SERVER_HOST ?? parsed?.host;
@@ -75,6 +90,17 @@ export function connect(root, { env = process.env, api } = {}) {
         return { where, client: null, reason: 'No GitHub login found. Set GH_TOKEN, sign in with the gh tool, or push once with git so it saves your login.' };
       }
       api = makeApi(login.token);
+    } else if (where.kind === 'azure') {
+      const login = getAzureToken(root, where.host, env);
+      if (!login) {
+        return {
+          where,
+          client: null,
+          reason:
+            'No Azure DevOps login found. In a pipeline, pass SYSTEM_ACCESSTOKEN; on your computer set PROOF_PR_AZURE_TOKEN (a personal access token with "Code: Read & write"), or push once with git so it saves your login.',
+        };
+      }
+      api = makeAzureApi(login.token, login.scheme);
     } else {
       const login = getGitLabToken(root, where.host, env);
       if (!login) {
@@ -87,7 +113,8 @@ export function connect(root, { env = process.env, api } = {}) {
       api = makeGitLabApi(login.token, where.apiBase);
     }
   }
-  return { where, client: where.kind === 'github' ? githubClient(api, where) : gitlabClient(api, where), api };
+  const make = { github: githubClient, gitlab: gitlabClient, azure: azureClient }[where.kind];
+  return { where, client: make(api, where), api };
 }
 
 /** Keep exactly one comment per marker per author: update it if it exists, otherwise add it. */
@@ -106,6 +133,14 @@ export async function upsert(client, number, body, { marker = MARKER, commit, me
 
 /** PR number and base branch from the CI environment, when not given. */
 export function ciDefaults(env = process.env) {
+  if (env.TF_BUILD === 'True' && env.SYSTEM_PULLREQUEST_PULLREQUESTID) {
+    const target = (env.SYSTEM_PULLREQUEST_TARGETBRANCH ?? '').replace(/^refs\/heads\//, '');
+    return {
+      pr: env.SYSTEM_PULLREQUEST_PULLREQUESTID,
+      base: target ? `origin/${target}` : undefined,
+      fork: env.SYSTEM_PULLREQUEST_ISFORK === 'True',
+    };
+  }
   if (env.GITLAB_CI === 'true' && env.CI_MERGE_REQUEST_IID) {
     return {
       pr: env.CI_MERGE_REQUEST_IID,

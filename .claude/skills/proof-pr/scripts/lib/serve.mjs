@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { join, resolve, extname, sep } from 'node:path';
 import { spawn } from 'node:child_process';
-import { run, SECRET_ENV } from './run.mjs';
+import { run, SECRET_ENV, AI_KEY_ENV } from './run.mjs';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -100,7 +100,7 @@ export async function startServer(command, { cwd, port, timeoutMs = 90000 }) {
     throw new Error(`Something is already running on port ${port}. Stop it first, or choose another port with --port.`);
   }
   const env = { ...process.env, PORT: String(port) };
-  for (const k of [...SECRET_ENV, 'ANTHROPIC_API_KEY']) delete env[k];
+  for (const k of [...SECRET_ENV, ...AI_KEY_ENV]) delete env[k];
   const child = spawn(command, { cwd, env, shell: true, stdio: 'ignore', detached: process.platform !== 'win32', windowsHide: true });
   const deadline = Date.now() + timeoutMs;
   while (!(await answers(port))) {

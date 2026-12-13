@@ -9,17 +9,20 @@ import { detect } from './scm.mjs';
 export const MADE_BY = '# Made by proof-pr setup-ci.';
 export const SKILL_DIR = '.claude/skills/proof-pr';
 const TOOL = `${SKILL_DIR}/scripts/proof-pr.mjs`;
-const GITHUB_FILE = '.github/workflows/proof-pr.yml';
-const GITLAB_FILE = '.gitlab/proof-pr.gitlab-ci.yml';
+const FILES = {
+  github: ['.github/workflows/proof-pr.yml'],
+  gitlab: ['.gitlab/proof-pr.gitlab-ci.yml'],
+  azure: ['.azure-pipelines/proof-pr.yml', '.azure-pipelines/proof-pr-note.yml'],
+};
 
 export function githubWorkflow({ node, shots }) {
   return `${MADE_BY}
 # On every push to a pull request: runs the tests on the old and the new code (and screenshots,
 # if set up) and keeps one comment up to date. Free, no AI.
 # A team member (write access) can comment on a pull request:
-#   /proof-pr          checks, plus a note written by Claude if the ANTHROPIC_API_KEY secret is set
+#   /proof-pr          checks, plus a note written by your AI model, if the PROOF_PR_AI_KEY secret is set
 #   /proof-pr refresh  checks only
-# Settings are in .proof-pr.json. To update the tool, run setup-ci again.
+# The AI model is chosen in .proof-pr.json ("ai"). To update the tool, run setup-ci again.
 name: proof-pr
 
 on:
@@ -58,7 +61,7 @@ jobs:
         run: node ${TOOL} gate
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-          HAS_AI_KEY: \${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_AI_KEY: \${{ secrets.PROOF_PR_AI_KEY != '' }}
 
   proof:
     needs: gate
@@ -81,16 +84,14 @@ ${node ? '      - name: Install packages\n        run: npm ci\n' : ''}      - na
         run: node ${TOOL} refresh --pr "$PR" --base "$BASE"
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-      - name: Claude writes the note (no GitHub login here)
+      - name: Write the note with your AI model (no GitHub login, runs none of the pull request's code)
         if: needs.gate.outputs.ai == 'true'
-        run: |
-          npm install -g @anthropic-ai/claude-code
-          node ${TOOL} ai-note --pr "$PR" --base "$BASE"
+        run: node ${TOOL} note --reuse-only --base "$BASE"
         env:
-          ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
+          PROOF_PR_AI_KEY: \${{ secrets.PROOF_PR_AI_KEY }}
       - name: Post the note
         if: needs.gate.outputs.ai == 'true'
-        run: node ${TOOL} post --yes --pr "$PR" --base "$BASE"
+        run: node ${TOOL} post --yes --if-note --pr "$PR" --base "$BASE"
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
 `;
@@ -105,11 +106,12 @@ export function gitlabPipeline({ node, shots }) {
   return `${MADE_BY}
 # Include it from .gitlab-ci.yml:
 #   include:
-#     - local: ${GITLAB_FILE}
+#     - local: .gitlab/proof-pr.gitlab-ci.yml
 # On every merge request push: runs the tests on the old and the new code (and screenshots, if set up)
 # and keeps one comment up to date. Free, no AI.
-# For a note written by Claude, a team member clicks Run on the "proof-pr-note" job in the merge
-# request's pipeline. It only works if the masked CI/CD variable ANTHROPIC_API_KEY is set.
+# For a note written by your AI model, a team member clicks Run on the "proof-pr-note" job in the
+# merge request's pipeline. It only works if the masked CI/CD variable PROOF_PR_AI_KEY is set.
+# The AI model is chosen in .proof-pr.json ("ai").
 # Posting needs a masked CI/CD variable PROOF_PR_GITLAB_TOKEN: a project access token with the "api" scope.
 # If your pipeline has no "test" stage, change "stage" below.
 
@@ -127,7 +129,7 @@ proof-pr:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   script:
-    - node "$PROOF_PR_TOOL" refresh
+    - PROOF_PR_AI_KEY= node "$PROOF_PR_TOOL" refresh
   allow_failure: true
 
 proof-pr-note:
@@ -137,11 +139,66 @@ proof-pr-note:
       when: manual
       allow_failure: true
   script:
-    - if [ -z "$ANTHROPIC_API_KEY" ]; then echo "The AI note is off in this project. Add a masked ANTHROPIC_API_KEY CI/CD variable to turn it on."; exit 0; fi
-    - npm install -g @anthropic-ai/claude-code
-    - node "$PROOF_PR_TOOL" ai-note
-    - node "$PROOF_PR_TOOL" post --yes
+    - if [ -z "$PROOF_PR_AI_KEY" ]; then echo "The AI note is off in this project. Add a masked CI/CD variable PROOF_PR_AI_KEY to turn it on."; exit 0; fi
+    - PROOF_PR_AI_KEY= node "$PROOF_PR_TOOL" refresh
+    - PROOF_PR_GITLAB_TOKEN= CI_JOB_TOKEN= node "$PROOF_PR_TOOL" note --reuse-only
+    - PROOF_PR_AI_KEY= node "$PROOF_PR_TOOL" post --yes --if-note
 `;
+}
+
+function azureSteps({ node }) {
+  return `pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - checkout: self
+    fetchDepth: 0
+    persistCredentials: false
+  - task: UseNode@1
+    inputs:
+      version: '22.x'
+  - script: |
+      set -e
+      TARGET="\${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
+      git fetch --no-tags origin "+refs/heads/\${TARGET}:refs/remotes/origin/\${TARGET}"
+      git checkout --detach "$SYSTEM_PULLREQUEST_SOURCECOMMITID"
+    displayName: Get the pull request's own code
+${node ? '  - script: npm ci\n    displayName: Install packages\n' : ''}  - script: node ${TOOL} refresh
+    displayName: Refresh the proof-pr comment
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)`;
+}
+
+export function azurePipelines({ node }) {
+  const checks = `${MADE_BY}
+# Checks on every pull request push: runs the tests on the old and the new code (and screenshots,
+# if set up) and keeps one comment up to date. Free, no AI.
+# Azure Repos starts pull request pipelines through branch policies, not "pr:" below. See the README.
+trigger: none
+pr: none
+
+${azureSteps({ node })}
+`;
+  const note = `${MADE_BY}
+# A note written by your AI model, on request: add this pipeline as a build validation policy with a
+# Manual trigger, and team members click "Queue" on it in the pull request. It only works if the pipeline
+# has a secret variable PROOF_PR_AI_KEY. The AI model is chosen in .proof-pr.json ("ai").
+trigger: none
+pr: none
+
+${azureSteps({ node })}
+  - script: |
+      case "$PROOF_PR_AI_KEY" in ""|'$('*) echo "The AI note is off: add a secret variable PROOF_PR_AI_KEY to this pipeline."; exit 0;; esac
+      node ${TOOL} note --reuse-only
+    displayName: Write the note with your AI model (no Azure DevOps login, runs none of the pull request's code)
+    env:
+      PROOF_PR_AI_KEY: $(PROOF_PR_AI_KEY)
+  - script: node ${TOOL} post --yes --if-note
+    displayName: Post the note
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+`;
+  return [checks, note];
 }
 
 function guard(file, force) {
@@ -151,25 +208,25 @@ function guard(file, force) {
 }
 
 /**
- * Puts proof-pr into a project for the whole team: the skill (so /proof-pr works in Claude Code for everyone),
- * settings, and the GitHub workflow or the GitLab pipeline. Writes files only. Never commits or pushes.
+ * Puts proof-pr into a project for the whole team: the skill (so /proof-pr works in the coding agent for everyone),
+ * settings, and the GitHub workflow, GitLab pipeline or Azure Pipelines files. Writes files only. Never commits or pushes.
  */
-export function setupCi(cwd, { test, force = false, platform, env = process.env } = {}) {
+export function setupCi(cwd, { test, force = false, platform, aiProvider, aiModel, aiUrl, env = process.env } = {}) {
   const root = repoRoot(cwd);
   const kind = platform ?? detect(root, env)?.kind;
-  if (kind !== 'github' && kind !== 'gitlab') {
-    throw new Error('Could not tell whether this project is on GitHub or GitLab. Say which: --platform github or --platform gitlab');
+  if (!FILES[kind]) {
+    throw new Error('Could not tell whether this project is on GitHub, GitLab or Azure DevOps. Say which: --platform github, gitlab or azure');
   }
   const written = [];
   const warnings = [];
   const next = [];
 
   const skillDir = join(root, SKILL_DIR);
-  const workflow = join(root, kind === 'github' ? GITHUB_FILE : GITLAB_FILE);
-  if (!force && existsSync(skillDir) && !/^name:\s*proof-pr\s*$/m.test(existsSync(join(skillDir, 'SKILL.md')) ? readFileSync(join(skillDir, 'SKILL.md'), 'utf8') : '')) {
+  const skillFile = join(skillDir, 'SKILL.md');
+  if (!force && existsSync(skillDir) && !/^name:\s*proof-pr\s*$/m.test(existsSync(skillFile) ? readFileSync(skillFile, 'utf8') : '')) {
     throw new Error(`${SKILL_DIR} already exists and is not proof-pr. Nothing was changed. Use --force to replace it.`);
   }
-  guard(workflow, force);
+  for (const f of FILES[kind]) guard(join(root, f), force);
 
   // 1. The skill and the tool, inside the project.
   const source = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -206,31 +263,44 @@ export function setupCi(cwd, { test, force = false, platform, env = process.env 
     else warnings.push(`No test command found. Add "test" to ${CONFIG_FILE}, or the pipeline can only report risk.`);
   }
   if (node && !cfg.link) cfg.link = ['node_modules'];
+  if (aiProvider || aiModel || aiUrl) {
+    cfg.ai = { ...cfg.ai, ...(aiProvider && { provider: aiProvider }), ...(aiModel && { model: aiModel }), ...(aiUrl && { url: aiUrl }) };
+  }
   cfg.ignore = [...new Set([...(cfg.ignore ?? []), `${SKILL_DIR}/**`])];
   writeFileSync(cfgFile, `${JSON.stringify(cfg, null, 2)}\n`);
   written.push(CONFIG_FILE);
 
   // 3. The pipeline.
   const shots = Boolean([].concat(cfg.shots ?? []).length);
-  mkdirSync(dirname(workflow), { recursive: true });
+  const contents =
+    kind === 'github' ? [githubWorkflow({ node, shots })] : kind === 'gitlab' ? [gitlabPipeline({ node, shots })] : azurePipelines({ node });
+  FILES[kind].forEach((f, i) => {
+    mkdirSync(dirname(join(root, f)), { recursive: true });
+    writeFileSync(join(root, f), contents[i]);
+    written.push(f);
+  });
+
+  const ai = cfg.ai?.model ? `${cfg.ai.model}${cfg.ai.provider ? ` (${cfg.ai.provider})` : ''}` : 'Claude (claude-opus-5-5), unless you set "ai" in .proof-pr.json';
   if (kind === 'github') {
-    writeFileSync(workflow, githubWorkflow({ node, shots }));
-    written.push(GITHUB_FILE);
-    next.push('Optional, for notes written by Claude: add the secret ANTHROPIC_API_KEY in Settings, Secrets and variables, Actions.');
+    next.push(`Optional, for AI notes: add the secret PROOF_PR_AI_KEY in Settings, Secrets and variables, Actions. Model: ${ai}.`);
     next.push('The "/proof-pr" comment only works once the workflow is on the main branch.');
-  } else {
-    writeFileSync(workflow, gitlabPipeline({ node, shots }));
-    written.push(GITLAB_FILE);
+  } else if (kind === 'gitlab') {
     const main = join(root, '.gitlab-ci.yml');
     if (!existsSync(main)) {
-      writeFileSync(main, `include:\n  - local: ${GITLAB_FILE}\n`);
+      writeFileSync(main, `include:\n  - local: ${FILES.gitlab[0]}\n`);
       written.push('.gitlab-ci.yml');
-    } else if (!readFileSync(main, 'utf8').includes(GITLAB_FILE)) {
-      next.push(`Add this to your .gitlab-ci.yml:\n    include:\n      - local: ${GITLAB_FILE}`);
+    } else if (!readFileSync(main, 'utf8').includes(FILES.gitlab[0])) {
+      next.push(`Add this to your .gitlab-ci.yml:\n    include:\n      - local: ${FILES.gitlab[0]}`);
     }
     next.push('Add a masked CI/CD variable PROOF_PR_GITLAB_TOKEN: a project access token with the "api" scope (Settings, Access tokens).');
-    next.push('Optional, for notes written by Claude: add a masked CI/CD variable ANTHROPIC_API_KEY.');
+    next.push(`Optional, for AI notes: add a masked CI/CD variable PROOF_PR_AI_KEY. Model: ${ai}.`);
+  } else {
+    next.push('In Azure DevOps, Pipelines, New pipeline: create one pipeline from .azure-pipelines/proof-pr.yml and one from .azure-pipelines/proof-pr-note.yml.');
+    next.push('Project settings, Repositories, your repository, Policies, your main branch, Build validation: add proof-pr with an Automatic trigger, and proof-pr-note with a Manual trigger. Set both to Optional so they never block merging.');
+    next.push('Project settings, Repositories, Security: give "<project> Build Service" the permission "Contribute to pull requests" (so it can comment).');
+    next.push(`Optional, for AI notes: in the proof-pr-note pipeline, add a secret variable PROOF_PR_AI_KEY. Model: ${ai}.`);
   }
+
   // Many projects ignore .claude/ in .gitignore; then git would quietly leave proof-pr out of the commit.
   const hidden = written.filter((w) => gitOk(root, ['check-ignore', '-q', w.endsWith('/') ? `${w}SKILL.md` : w]));
   for (const h of hidden) {

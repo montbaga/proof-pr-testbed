@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { repoRoot, resolveBase, changeSet, commonDir, dirtyFiles, isTestFile, short, shownBase, baseLabel } from './git.mjs';
@@ -83,6 +83,25 @@ export function saveRecord(root, record) {
 }
 
 export const newId = () => randomBytes(6).toString('hex');
+
+/** The newest saved proof or screenshot run for exactly this old and new code, or null. */
+export function latestRecord(root, kind, { baseSha, headSha }) {
+  const dir = join(commonDir(root), 'proof-pr', 'proofs');
+  let names = [];
+  try {
+    names = readdirSync(dir).filter((n) => n.endsWith('.json'));
+  } catch {
+    return null;
+  }
+  const records = [];
+  for (const n of names) {
+    try {
+      const r = JSON.parse(readFileSync(join(dir, n), 'utf8'));
+      if (r.kind === kind && r.headSha === headSha && r.baseSha === baseSha && r.block) records.push(r);
+    } catch {}
+  }
+  return records.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
+}
 
 export function prove(cwd, opts = {}) {
   if (!opts.test) throw new Error('Say which test to run: --test "<command>"');
@@ -172,7 +191,10 @@ export function prove(cwd, opts = {}) {
     baseSha: ch.baseSha,
     headSha: ch.headSha,
     command: opts.test,
+    label: VERDICTS[verdict][0],
+    meaning,
     blockHash: hashText(inner),
+    block,
     createdAt: new Date().toISOString(),
   };
   saveRecord(root, record);

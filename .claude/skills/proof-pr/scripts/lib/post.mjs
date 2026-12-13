@@ -8,10 +8,13 @@ import { shotFiles } from './shots.mjs';
 import { previewPage } from './preview.mjs';
 
 /** Upload the pictures a note links to, and swap each local link for its real link. */
-export async function publishPictures(client, { root, text }) {
+export async function publishPictures(client, { root, text, number }) {
   const { found } = shotFiles(root, text);
   if (!found.length) return text;
-  const urls = await client.uploadPictures(found.map((p) => ({ path: `shots/${p.id}/${p.name}`, data: readFileSync(p.file) })));
+  const urls = await client.uploadPictures(
+    found.map((p) => ({ path: `shots/${p.id}/${p.name}`, data: readFileSync(p.file) })),
+    { number },
+  );
   let out = text;
   for (const p of found) out = out.split(p.link).join(urls[`shots/${p.id}/${p.name}`]);
   return out;
@@ -71,7 +74,7 @@ export async function postNote({ cwd, file, pr, yes = false, base, api, env = pr
     );
   }
 
-  const body = await publishPictures(client, { root, text });
+  const body = await publishPictures(client, { root, text, number: found.number });
   const result = await upsert(client, found.number, body, { commit: headSha });
   return { status: 'posted', check, pr: found.number, label: where.label, sign: where.sign, pictures: pictures.length, ...result };
 }

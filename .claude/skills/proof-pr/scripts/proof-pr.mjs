@@ -9,10 +9,10 @@ import { shots } from './lib/shots.mjs';
 import { setupCi } from './lib/setup.mjs';
 import { refresh } from './lib/refresh.mjs';
 import { gate } from './lib/gate.mjs';
-import { aiNote } from './lib/ai.mjs';
+import { writeNote } from './lib/note.mjs';
 import { ciDefaults } from './lib/scm.mjs';
 
-const HELP = `proof-pr: a pull request note with real proof (GitHub and GitLab)
+const HELP = `proof-pr: a pull request note with real proof (GitHub, GitLab, Azure DevOps; any AI model)
 
 Run these inside your project folder:
 
@@ -27,24 +27,30 @@ Run these inside your project folder:
         [--serve "<command>" --port <n>] [--setup "<command>"] [--link <folder>]... [--no-crop] [--json]
         Photographs the page in the old code and in the new code, and marks what changed.
 
+  note  [--base <branch>] [--test "<command>"] [--no-shots] [--reuse-only]
+        Writes the whole note with your AI model (any model: see "ai" in .proof-pr.json).
+        The tool makes the proof, screenshots and risk facts; the AI only explains them.
+
   check [note.md] [--base <branch>] [--json]
         Checks the note: real names only, no secrets, proof, picture and risk blocks unedited.
 
-  post  [note.md] [--pr <number>] [--base <branch>] [--yes] [--open]
+  post  [note.md] [--pr <number>] [--base <branch>] [--yes] [--open] [--if-note]
         Without --yes: shows a preview and posts nothing (--open shows it in your browser, with pictures).
-        With --yes: uploads pictures, then posts one comment on the PR or merge request.
+        With --yes: uploads pictures, then posts one comment on the pull request or merge request.
 
-  setup-ci [--platform github|gitlab] [--test "<command>"] [--force]
-        Puts proof-pr into the project for the whole team: the skill, settings, and the GitHub
-        workflow or GitLab pipeline. Writes files only; you commit them.
+  setup-ci [--platform github|gitlab|azure] [--test "<command>"]
+        [--ai-provider anthropic|openai] [--ai-model <name>] [--ai-url <address>] [--force]
+        Puts proof-pr into the project for the whole team: the skill, settings, and the pipeline.
+        Writes files only; you commit them.
 
 Used by the pipeline:
   refresh [--pr <number>] [--base <branch>] [--no-post]   checks again and updates one automatic comment
   gate                                                    GitHub: who may start a run from a comment
-  ai-note [--pr <number>] [--base <branch>]               Claude writes the note (needs ANTHROPIC_API_KEY)
 `;
 
-const BOOLEAN = new Set(['json', 'yes', 'keep', 'no-bring-tests', 'help', 'phone', 'no-crop', 'force', 'no-post', 'open']);
+const BOOLEAN = new Set([
+  'json', 'yes', 'keep', 'no-bring-tests', 'help', 'phone', 'no-crop', 'force', 'no-post', 'open', 'no-shots', 'reuse-only', 'if-note',
+]);
 const REPEAT = new Set(['bring', 'link', 'page']);
 
 function parseArgs(argv) {
@@ -128,7 +134,34 @@ async function main() {
     return r.errors.length ? 1 : 0;
   }
 
+  if (cmd === 'note' || cmd === 'ai-note') {
+    const r = await writeNote(cwd, {
+      base: args.base,
+      test: args.test,
+      noShots: args.noShots,
+      reuseOnly: args.reuseOnly,
+      log: (m) => console.log(m),
+    });
+    console.log(`\nWrote the note with ${r.model} (${r.provider}): ${r.notePath}`);
+    console.log(`Proof: ${r.proof ?? 'none'}. Screenshots: ${r.shots ? 'yes' : 'no'}.`);
+    if (r.errors.length) {
+      console.log(`\nThe note still has problems (it will not be posted until they are fixed):\n${r.errors.map((e) => `  - ${e}`).join('\n')}`);
+      return 1;
+    }
+    console.log('Check: OK. See it with "post --open", post it with "post --yes".');
+    return 0;
+  }
+
   if (cmd === 'post') {
+    if (args.ifNote) {
+      const { existsSync } = await import('node:fs');
+      const { defaultNotePath } = await import('./lib/scm.mjs');
+      const { repoRoot } = await import('./lib/git.mjs');
+      if (!existsSync(file ?? defaultNotePath(repoRoot(cwd)))) {
+        console.log('No note to post.');
+        return 0;
+      }
+    }
     const r = await postNote({ cwd, file, pr: args.pr, yes: args.yes, base: args.base });
     if (r.status === 'blocked') {
       if (r.check.errors.length) console.log(formatCheck(r.check), '\n');
@@ -167,8 +200,16 @@ async function main() {
   }
 
   if (cmd === 'setup-ci' || cmd === 'setup-action') {
-    const r = setupCi(cwd, { test: args.test, force: args.force, platform: args.platform });
-    const L = [`Set up for ${r.kind === 'github' ? 'GitHub' : 'GitLab'}. Wrote these files (nothing was committed or pushed):`];
+    const r = setupCi(cwd, {
+      test: args.test,
+      force: args.force,
+      platform: args.platform,
+      aiProvider: args.aiProvider,
+      aiModel: args.aiModel,
+      aiUrl: args.aiUrl,
+    });
+    const name = { github: 'GitHub', gitlab: 'GitLab', azure: 'Azure DevOps' }[r.kind];
+    const L = [`Set up for ${name}. Wrote these files (nothing was committed or pushed):`];
     L.push(...r.written.map((w) => `  ${w}`));
     L.push('', `Test command the pipeline will run: ${r.config.test ?? '(none yet)'}`);
     for (const w of r.warnings) L.push(`Warning: ${w}`);
@@ -188,12 +229,6 @@ async function main() {
   if (cmd === 'gate') {
     const r = await gate();
     console.log(r.run === 'true' ? `Go: ${r.why}${r.ai === 'true' ? ', with the AI note' : ''}.` : `Skip: ${r.why}.`);
-    return 0;
-  }
-
-  if (cmd === 'ai-note') {
-    const r = aiNote({ cwd, pr: args.pr, base: args.base, model: args.model, maxTurns: args.maxTurns });
-    console.log(`Claude wrote the note: ${r.notePath}`);
     return 0;
   }
 

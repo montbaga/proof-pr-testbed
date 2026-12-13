@@ -2,9 +2,9 @@
 # On every push to a pull request: runs the tests on the old and the new code (and screenshots,
 # if set up) and keeps one comment up to date. Free, no AI.
 # A team member (write access) can comment on a pull request:
-#   /proof-pr          checks, plus a note written by Claude if the ANTHROPIC_API_KEY secret is set
+#   /proof-pr          checks, plus a note written by your AI model, if the PROOF_PR_AI_KEY secret is set
 #   /proof-pr refresh  checks only
-# Settings are in .proof-pr.json. To update the tool, run setup-ci again.
+# The AI model is chosen in .proof-pr.json ("ai"). To update the tool, run setup-ci again.
 name: proof-pr
 
 on:
@@ -43,7 +43,7 @@ jobs:
         run: node .claude/skills/proof-pr/scripts/proof-pr.mjs gate
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HAS_AI_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_AI_KEY: ${{ secrets.PROOF_PR_AI_KEY != '' }}
 
   proof:
     needs: gate
@@ -66,15 +66,13 @@ jobs:
         run: node .claude/skills/proof-pr/scripts/proof-pr.mjs refresh --pr "$PR" --base "$BASE"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Claude writes the note (no GitHub login here)
+      - name: Write the note with your AI model (no GitHub login, runs none of the pull request's code)
         if: needs.gate.outputs.ai == 'true'
-        run: |
-          npm install -g @anthropic-ai/claude-code
-          node .claude/skills/proof-pr/scripts/proof-pr.mjs ai-note --pr "$PR" --base "$BASE"
+        run: node .claude/skills/proof-pr/scripts/proof-pr.mjs note --reuse-only --base "$BASE"
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PROOF_PR_AI_KEY: ${{ secrets.PROOF_PR_AI_KEY }}
       - name: Post the note
         if: needs.gate.outputs.ai == 'true'
-        run: node .claude/skills/proof-pr/scripts/proof-pr.mjs post --yes --pr "$PR" --base "$BASE"
+        run: node .claude/skills/proof-pr/scripts/proof-pr.mjs post --yes --if-note --pr "$PR" --base "$BASE"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

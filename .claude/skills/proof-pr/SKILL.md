@@ -1,6 +1,6 @@
 ---
 name: proof-pr
-description: Write a pull request note with real proof. Runs the PR's tests on the old code and the new code, takes before-and-after screenshots of changed pages, fact-checks every file and code name in the note, lists hard-to-undo changes found by rules (not by the AI), scans for secrets, and posts one PR comment only after the user says yes. Can also add a GitHub Action that refreshes the proof on every push. Use only when the user types /proof-pr or asks for proof-pr by name.
+description: Write a pull request note with real proof, on GitHub, GitLab or Azure DevOps. Runs the PR's tests on the old code and the new code, takes before-and-after screenshots of changed pages, fact-checks every file and code name in the note, lists hard-to-undo changes found by rules (not by the AI), scans for secrets, and posts one comment only after the user says yes. Works with any AI model. Can also set up the team's pipeline to refresh the proof on every push. Use only when the user types /proof-pr or asks for proof-pr by name.
 argument-hint: "[PR number] [test command]"
 disable-model-invocation: true
 ---
@@ -21,16 +21,9 @@ The tool is `scripts/proof-pr.mjs` in this skill's base directory (shown above a
 - Never write or edit the Proof, Screenshots or Risk blocks by hand. Paste them exactly as the tool printed them. `check` catches edits.
 - Talk to the user in plain, simple words. Explain any technical term you must use.
 
-## In a pipeline (when PROOF_PR_CI=1 is set)
+## Any AI model
 
-A team member asked for a note from the PR or merge request page, and you run inside their CI pipeline. Nobody can answer questions.
-
-- Do steps 1 to 6 below, then stop. Never stop to ask; make the sensible choice and say it in the note.
-- For the proof, use the `test` command from `.proof-pr.json` if there is one, otherwise the suggested one.
-- Take screenshots if `.proof-pr.json` lists `shots`, or if `info` suggests them. If `shots` fails, leave that section out and say why in one line.
-- Write the note to the path the prompt gives, and run `check` until it has no errors.
-- Do not run `post`: the pipeline posts the note after you finish. Do not commit, push, or change any code.
-- If the verdict is BROKEN or STILL FAILS, still write the note, and say so in its first line.
+You (the coding agent) can write the note yourself with the steps below. If the user wants the note written by a particular AI model instead (OpenAI, Gemini, Mistral, a company model, a local model), or wants no agent at all, run `note`: it makes the proof, screenshots and risk facts itself, asks their model only for the explanation, and checks the result. The model is set in `.proof-pr.json` under `"ai"` (`provider`: `anthropic` or `openai` for any OpenAI-style API, `model`, `url`) and the key in `PROOF_PR_AI_KEY`. Then continue at step 6 (check) and 7 (preview).
 
 ## Steps
 
@@ -73,16 +66,15 @@ A team member asked for a note from the PR or merge request page, and you run in
 
 9. **Set it up for the whole team (offer once per project).** If the project has no `.claude/skills/proof-pr/` folder, ask: "Want proof-pr in this project for the whole team, with checks on every push?" Only if yes:
    - If screenshots were useful, first add a `"shots"` list to `.proof-pr.json`, for example `[{ "page": "index.html", "root": "site", "phone": true }]`.
-   - Run `setup-ci --test "<the test command you used>"`. It finds out whether the project is on GitHub or GitLab.
+   - Ask which AI model the team wants for notes (any model works). Run `setup-ci --test "<the test command you used>"`, adding `--ai-provider`, `--ai-model` and `--ai-url` if they want something other than Claude. It finds out whether the project is on GitHub, GitLab or Azure DevOps.
    - Show the user the files it wrote and the "Next" steps it printed. Nothing is committed. Commit and push only if the user asks.
    - Explain in plain words:
-     - Every push to a PR or merge request runs the checks (tests, screenshots, risk) and updates one comment. Free, no AI.
-     - Everyone who opens the project in Claude Code gets `/proof-pr` too.
-     - On GitHub, a team member comments `/proof-pr` on a PR to get a note written by Claude, or `/proof-pr refresh` for the checks only.
-     - On GitLab, a team member clicks Run on the `proof-pr-note` job in the merge request's pipeline.
-     - The Claude note is optional: it only works when the project has an `ANTHROPIC_API_KEY` secret, and each note costs a little.
-     - GitLab also needs a `PROOF_PR_GITLAB_TOKEN` variable so it can comment.
+     - Every push to a pull request runs the checks (tests, screenshots, risk) and updates one comment. Free, no AI.
+     - Everyone who opens the project in their coding agent gets `/proof-pr` too.
+     - To get a note written by the AI model: on GitHub, comment `/proof-pr` on the pull request (`/proof-pr refresh` for the checks only); on GitLab, click Run on the `proof-pr-note` job; on Azure DevOps, click Queue on the `proof-pr-note` check.
+     - The AI note is optional: it only works when the project has a `PROOF_PR_AI_KEY` secret, and each note costs a little.
+     - GitLab needs a `PROOF_PR_GITLAB_TOKEN` variable; Azure DevOps needs the build validation policies and the "Contribute to pull requests" permission from the "Next" steps.
 
-If posting fails because there is no GitHub login: the tool looks in GH_TOKEN, GITHUB_TOKEN, the `gh` tool, and git's saved login, in that order. Tell the user which one to set up. Never ask them to paste a token into the chat.
+If posting fails because there is no login, tell the user which one to set up. GitHub: GH_TOKEN, GITHUB_TOKEN, the `gh` tool, or git's saved login. GitLab: PROOF_PR_GITLAB_TOKEN or git's saved login. Azure DevOps: PROOF_PR_AZURE_TOKEN (a personal access token) or git's saved login. Never ask them to paste a token into the chat.
 
-If the PR on GitHub is at a different commit than the local code, the tool refuses to post. Tell the user to push (or pull) first, then run `prove`, `shots` and `check` again.
+If the pull request is at a different commit than the local code, the tool refuses to post. Tell the user to push (or pull) first, then run `prove`, `shots` and `check` again.
