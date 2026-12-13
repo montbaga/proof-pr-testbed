@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { AI_KEY_NAMES } from './ai-services.mjs';
 
 const BIG = 256 * 1024 * 1024;
 
@@ -17,8 +18,8 @@ export const SECRET_ENV = [
   'AZURE_DEVOPS_EXT_PAT',
 ];
 
-/** AI keys: the AI step needs them, the code being tested never does. */
-export const AI_KEY_ENV = ['PROOF_PR_AI_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
+/** AI keys, from every known service: the AI step needs them, the code being tested never does. */
+export const AI_KEY_ENV = AI_KEY_NAMES;
 
 /** Run a program directly (no shell). Returns { code, out, err }. */
 export function run(cmd, args, { cwd, input, env, raw = false } = {}) {

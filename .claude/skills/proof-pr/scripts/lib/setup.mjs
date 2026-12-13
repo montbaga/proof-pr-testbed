@@ -211,7 +211,7 @@ function guard(file, force) {
  * Puts proof-pr into a project for the whole team: the skill (so /proof-pr works in the coding agent for everyone),
  * settings, and the GitHub workflow, GitLab pipeline or Azure Pipelines files. Writes files only. Never commits or pushes.
  */
-export function setupCi(cwd, { test, force = false, platform, aiProvider, aiModel, aiUrl, env = process.env } = {}) {
+export function setupCi(cwd, { test, force = false, platform, aiService, aiProvider, aiModel, aiUrl, env = process.env } = {}) {
   const root = repoRoot(cwd);
   const kind = platform ?? detect(root, env)?.kind;
   if (!FILES[kind]) {
@@ -263,8 +263,14 @@ export function setupCi(cwd, { test, force = false, platform, aiProvider, aiMode
     else warnings.push(`No test command found. Add "test" to ${CONFIG_FILE}, or the pipeline can only report risk.`);
   }
   if (node && !cfg.link) cfg.link = ['node_modules'];
-  if (aiProvider || aiModel || aiUrl) {
-    cfg.ai = { ...cfg.ai, ...(aiProvider && { provider: aiProvider }), ...(aiModel && { model: aiModel }), ...(aiUrl && { url: aiUrl }) };
+  if (aiService || aiProvider || aiModel || aiUrl) {
+    cfg.ai = {
+      ...cfg.ai,
+      ...(aiService && { service: aiService }),
+      ...(aiProvider && { provider: aiProvider }),
+      ...(aiModel && { model: aiModel }),
+      ...(aiUrl && { url: aiUrl }),
+    };
   }
   cfg.ignore = [...new Set([...(cfg.ignore ?? []), `${SKILL_DIR}/**`])];
   writeFileSync(cfgFile, `${JSON.stringify(cfg, null, 2)}\n`);
@@ -280,7 +286,10 @@ export function setupCi(cwd, { test, force = false, platform, aiProvider, aiMode
     written.push(f);
   });
 
-  const ai = cfg.ai?.model ? `${cfg.ai.model}${cfg.ai.provider ? ` (${cfg.ai.provider})` : ''}` : 'Claude (claude-opus-5-5), unless you set "ai" in .proof-pr.json';
+  const ai =
+    cfg.ai?.service || cfg.ai?.url || cfg.ai?.model
+      ? [cfg.ai.service, cfg.ai.url, cfg.ai.model].filter(Boolean).join(', ')
+      : 'any service; proof-pr tells from the key which one it is, and picks a model if none is set';
   if (kind === 'github') {
     next.push(`Optional, for AI notes: add the secret PROOF_PR_AI_KEY in Settings, Secrets and variables, Actions. Model: ${ai}.`);
     next.push('The "/proof-pr" comment only works once the workflow is on the main branch.');
