@@ -1,6 +1,7 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { repoRoot, git, short, shownBase } from './git.mjs';
+import { repoRoot, git, short, shownBase, changeSet } from './git.mjs';
+import { DRAWING_MARKER, autoDrawing } from './drawing.mjs';
 import { loadConfig } from './config.mjs';
 import { gatherInfo } from './info.mjs';
 import { prove, latestRecord } from './prove.mjs';
@@ -21,11 +22,11 @@ The test results, screenshots and risk facts were produced by a tool. Do not con
 Answer with one JSON object and nothing else:
 {
   "why": "one sentence: what was wrong or missing, and what this change makes possible",
-  "drawing_kind": "text" or "diff",
-  "drawing": "a small drawing of the change, at most 15 lines: a file tree, a call tree, or a short diff of the shape, using real names",
+  "drawing": "the most important changed lines, copied exactly from the change",
   "risk": "one or two plain sentences: can this be undone easily, and what could break",
   "start_here": [{ "file": "path/of/a/changed/file", "why": "short reason to open it first" }]
 }
+The drawing is a small diff, at most 12 lines, from at most 3 files. For each file: one line with the file path, then the removed lines starting with "-" and the added lines starting with "+". Copy the lines exactly as they are in the change; you may shorten a long line with ... at its start or end, keeping the part that changed. Show only lines that really changed. Never describe the code in the drawing, and never show a nearby line that did not change.
 Give one to three entries in start_here.`;
 
 function parseAnswer(text) {
@@ -36,7 +37,6 @@ function parseAnswer(text) {
   if (typeof a.why !== 'string' || !a.why.trim()) throw new Error('"why" is missing');
   return {
     why: a.why.trim(),
-    drawingKind: a.drawing_kind === 'diff' ? 'diff' : 'text',
     drawing: typeof a.drawing === 'string' ? a.drawing.replace(/^```\w*\n?|```$/g, '').trimEnd() : '',
     risk: typeof a.risk === 'string' ? a.risk.trim() : '',
     startHere: Array.isArray(a.start_here) ? a.start_here.filter((s) => s?.file).slice(0, 3) : [],
@@ -47,7 +47,7 @@ function assemble({ answer, proofBlock, proofText, shotBlocks, riskBlock, model 
   const L = ['## What changed', '', answer.why];
   if (answer.drawing) {
     const f = fence(answer.drawing);
-    L.push('', `${f}${answer.drawingKind}`, answer.drawing, f);
+    L.push('', DRAWING_MARKER, `${f}diff`, answer.drawing, f);
   }
   L.push('', '## Proof', '', proofBlock ?? proofText);
   if (shotBlocks.length) L.push('', '## Screenshots', '', ...shotBlocks.flatMap((b, i) => (i ? ['', b] : [b])));
@@ -56,7 +56,8 @@ function assemble({ answer, proofBlock, proofText, shotBlocks, riskBlock, model 
   if (answer.startHere.length) {
     L.push('', '## Where to start reading', '', ...answer.startHere.map((s) => `- ${codeSpan(s.file)}: ${String(s.why ?? '').trim()}`));
   }
-  L.push('', `<sub>Explanation written by ${model} through proof-pr. The proof, screenshots and risk facts come from the tool, not from the AI.</sub>`);
+  const drawnBy = answer.drawingByTool ? ' The drawing was made by proof-pr from the change itself.' : '';
+  L.push('', `<sub>Explanation written by ${model} through proof-pr.${drawnBy} The proof, screenshots and risk facts come from the tool, not from the AI.</sub>`);
   return `${L.join('\n')}\n`;
 }
 
@@ -146,11 +147,20 @@ export async function writeNote(cwd, { base, test, noShots = false, reuseOnly = 
   }
   if (!answer) throw new Error(`The AI model did not give a usable answer: ${problems.join(' ')}`);
 
-  // Last resort: keep the facts, drop the parts the model could not get right.
+  // Last resort: keep the facts. The tool draws the change itself, and keeps only reading tips for changed files.
   if (problems.length) {
-    answer = { ...answer, drawing: '', risk: '', startHere: [] };
-    text = assemble({ answer, proofBlock: proof?.block, proofText, shotBlocks: shot ? [shot.block] : [], riskBlock: info.riskBlock, model: settings.model });
+    const ch = changeSet(root, info.baseRef);
+    const changed = new Set(ch.files.map((f) => f.path));
+    answer = { ...answer, drawing: autoDrawing(ch), drawingByTool: true, startHere: answer.startHere.filter((s) => changed.has(s.file)) };
+    const build = () =>
+      assemble({ answer, proofBlock: proof?.block, proofText, shotBlocks: shot ? [shot.block] : [], riskBlock: info.riskBlock, model: settings.model });
+    text = build();
     problems = checkNote(root, text, { base }).errors;
+    if (problems.length) {
+      answer = { ...answer, risk: '', startHere: [] };
+      text = build();
+      problems = checkNote(root, text, { base }).errors;
+    }
   }
 
   const notePath = defaultNotePath(root);

@@ -5,6 +5,7 @@ import { findSecrets, findPrivate, mask } from './secrets.mjs';
 import { extractBlocks, removeBlocks, norm, hashText } from './blocks.mjs';
 import { loadRules, findRisks, riskBlock } from './rules.mjs';
 import { shotFiles } from './shots.mjs';
+import { DRAWING_MARKER, drawingProblems } from './drawing.mjs';
 
 const EXT =
   'json|jsx|js|mjs|cjs|tsx|ts|py|go|rs|java|kt|rb|php|cs|swift|cpp|hpp|c|h|md|yml|yaml|toml|html|css|scss|sql|sh|ps1|vue|svelte|txt|xml|ini|lock|cfg|gradle|proto';
@@ -192,6 +193,13 @@ export function checkNote(cwd, text, { base } = {}) {
       const where = risk.oneWay.map((r) => r.file).join(', ');
       errors.push(`The note says "${claims[0]}", but the rules found changes that are hard to undo (${where}). Change the wording.`);
     }
+  }
+
+  // 3b. In an AI-written note, the drawing must show the change itself: changed files and lines that really changed.
+  const drawingAt = md.indexOf(DRAWING_MARKER);
+  if (drawingAt !== -1) {
+    const fenceMatch = /^(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n\1[ \t]*$/m.exec(md.slice(drawingAt));
+    if (fenceMatch) errors.push(...drawingProblems(fenceMatch[2], ch));
   }
 
   // 4. Every file and code name in the drawings must really exist.
