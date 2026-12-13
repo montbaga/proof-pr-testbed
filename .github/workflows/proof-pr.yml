@@ -1,0 +1,80 @@
+# Made by proof-pr setup-ci.
+# On every push to a pull request: runs the tests on the old and the new code (and screenshots,
+# if set up) and keeps one comment up to date. Free, no AI.
+# A team member (write access) can comment on a pull request:
+#   /proof-pr          checks, plus a note written by Claude if the ANTHROPIC_API_KEY secret is set
+#   /proof-pr refresh  checks only
+# Settings are in .proof-pr.json. To update the tool, run setup-ci again.
+name: proof-pr
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write   # only to save screenshots on the proof-pr-assets branch
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: proof-pr-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    if: github.event_name == 'pull_request' || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/proof-pr'))
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      ai: ${{ steps.gate.outputs.ai }}
+      pr: ${{ steps.gate.outputs.pr }}
+      sha: ${{ steps.gate.outputs.sha }}
+      base: ${{ steps.gate.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: gate
+        run: node .claude/skills/proof-pr/scripts/proof-pr.mjs gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HAS_AI_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+
+  proof:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      PR: ${{ needs.gate.outputs.pr }}
+      BASE: origin/${{ needs.gate.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Refresh the checks comment
+        run: node .claude/skills/proof-pr/scripts/proof-pr.mjs refresh --pr "$PR" --base "$BASE"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Claude writes the note (no GitHub login here)
+        if: needs.gate.outputs.ai == 'true'
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          node .claude/skills/proof-pr/scripts/proof-pr.mjs ai-note --pr "$PR" --base "$BASE"
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - name: Post the note
+        if: needs.gate.outputs.ai == 'true'
+        run: node .claude/skills/proof-pr/scripts/proof-pr.mjs post --yes --pr "$PR" --base "$BASE"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
