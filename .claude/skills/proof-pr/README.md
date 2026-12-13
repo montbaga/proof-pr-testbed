@@ -44,18 +44,31 @@ No coding agent? `proof-pr note` writes the whole note with your AI model, then 
 
 The tool makes the facts (tests, pictures, risk). The AI model only writes the explanation around them: one sentence on why, a small drawing, a sentence on risk, and where to start reading. The result must pass the same checks. If the model makes up a name, it is told and tries again; if it keeps getting it wrong, its drawing is left out.
 
-Choose the model in `.proof-pr.json` and put the key in `PROOF_PR_AI_KEY` (a pipeline secret, or an environment variable on your computer):
+**Any key works.** Put it in `PROOF_PR_AI_KEY` (a pipeline secret, or an environment variable on your computer). Nothing else is needed for keys proof-pr recognizes by their first letters:
+
+| Service | Keys start with | Model used if you set none |
+|---|---|---|
+| Claude (Anthropic) | `sk-ant-` | `claude-opus-5-5` |
+| Otari (US / EU) | `otk_` / `otk_v1_eu_` | `alibaba/qwen3.8-flash` |
+| Google Gemini (AI Studio) | `AQ.` or `AIza` | `models/gemini-3.8-flash` |
+| OpenAI | `sk-proj-`, `sk-svcacct-` (or contains `T3BlbkFJ`) | `gpt-5.5` |
+| OpenRouter | `sk-or-` | `openrouter/auto` |
+| Groq | `gsk_` | `openai/gpt-oss-120b` |
+| xAI, Perplexity, Cerebras, NVIDIA, Fireworks, Hugging Face, Together | `xai-`, `pplx-`, `csk-`, `nvapi-`, `fw_`, `hf_`, `tgp_` | picked from the service's own model list |
+
+Some keys have no stamp. For those, save the key under the service's usual name (`MISTRAL_API_KEY`, `DEEPSEEK_API_KEY`, `COHERE_API_KEY`), or add one word to `.proof-pr.json`: `"ai": { "service": "mistral" }`.
+
+Anything else (a company AI gateway, Azure OpenAI, a model on your computer) takes its address:
 
 | AI | `.proof-pr.json` |
 |---|---|
-| Claude (the default) | nothing, or `"ai": { "model": "claude-sonnet-5-5" }` to pick another Claude model |
-| OpenAI | `"ai": { "provider": "openai", "model": "<model>" }` |
-| Azure OpenAI | `"ai": { "provider": "openai", "url": "https://<resource>.openai.azure.com/openai/deployments/<deployment>?api-version=2024-10-21", "model": "<deployment>", "keyHeader": "api-key" }` |
-| Google Gemini | `"ai": { "provider": "openai", "url": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "<model>" }` |
-| Mistral, Groq, OpenRouter, a company gateway | `"ai": { "provider": "openai", "url": "<their OpenAI-style address>", "model": "<model>" }` |
-| Ollama or LM Studio on your computer | `"ai": { "provider": "openai", "url": "http://localhost:11434/v1", "model": "<model>", "keyless": true }` |
+| Any OpenAI-style service or company gateway | `"ai": { "url": "<its address>", "model": "<model>" }` |
+| Azure OpenAI | `"ai": { "url": "https://<resource>.openai.azure.com/openai/deployments/<deployment>?api-version=2024-10-21", "model": "<deployment>", "keyHeader": "api-key" }` |
+| Ollama or LM Studio on your computer | `"ai": { "service": "ollama" }` or `"ai": { "service": "lmstudio" }` (no key needed) |
 
-`"provider": "openai"` means "any service that speaks the OpenAI-style chat API", which almost all do. `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` also work in place of `PROOF_PR_AI_KEY`.
+To use a different model, add `"model": "<name>"`. If you set none and the service has no default above, proof-pr asks the service which models it has and picks a fast, low-cost one; the note says which model wrote it.
+
+**A key only goes to the service it belongs to.** proof-pr never tries a key on other services to find out where it works. If it cannot tell, it asks for the one-word `service` setting. If a service rejects the key, the error says which service the key looks like, so a key in the wrong place is easy to spot.
 
 ## For the whole team
 

@@ -7,7 +7,7 @@ import { prove, latestRecord } from './prove.mjs';
 import { shots } from './shots.mjs';
 import { findBrowser } from './browser.mjs';
 import { checkNote } from './check.mjs';
-import { aiSettings, complete } from './llm.mjs';
+import { aiSettings, complete, resolveModel } from './llm.mjs';
 import { defaultNotePath, ciDefaults } from './scm.mjs';
 import { codeSpan, fence } from './blocks.mjs';
 
@@ -71,8 +71,10 @@ export async function writeNote(cwd, { base, test, noShots = false, reuseOnly = 
   base = base ?? ciDefaults(env).base;
   const settings = aiSettings(root, env);
   if (!settings) {
-    throw new Error('The AI note is off: no AI key. Set PROOF_PR_AI_KEY (or ANTHROPIC_API_KEY / OPENAI_API_KEY), and the model in .proof-pr.json "ai".');
+    throw new Error('The AI note is off: no AI key. Put a key from any AI service in PROOF_PR_AI_KEY.');
   }
+  settings.model = await resolveModel(settings, fetchImpl);
+  log(`AI: ${settings.serviceName}, model ${settings.model}`);
   const cfg = loadConfig(root);
   const info = gatherInfo(root, { base });
   if (info.baseSha === info.headSha) throw new Error(`Nothing to explain: this branch has nothing that ${shownBase(info.baseRef)} does not have.`);
@@ -154,5 +156,15 @@ export async function writeNote(cwd, { base, test, noShots = false, reuseOnly = 
   const notePath = defaultNotePath(root);
   mkdirSync(dirname(notePath), { recursive: true });
   writeFileSync(notePath, text);
-  return { notePath, text, errors: problems, model: settings.model, provider: settings.provider, proof: proof?.label ?? null, shots: Boolean(shot), headSha: short(info.headSha) };
+  return {
+    notePath,
+    text,
+    errors: problems,
+    model: settings.model,
+    provider: settings.provider,
+    service: settings.serviceName,
+    proof: proof?.label ?? null,
+    shots: Boolean(shot),
+    headSha: short(info.headSha),
+  };
 }

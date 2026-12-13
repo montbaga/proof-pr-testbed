@@ -23,7 +23,7 @@ The tool is `scripts/proof-pr.mjs` in this skill's base directory (shown above a
 
 ## Any AI model
 
-You (the coding agent) can write the note yourself with the steps below. If the user wants the note written by a particular AI model instead (OpenAI, Gemini, Mistral, a company model, a local model), or wants no agent at all, run `note`: it makes the proof, screenshots and risk facts itself, asks their model only for the explanation, and checks the result. The model is set in `.proof-pr.json` under `"ai"` (`provider`: `anthropic` or `openai` for any OpenAI-style API, `model`, `url`) and the key in `PROOF_PR_AI_KEY`. Then continue at step 6 (check) and 7 (preview).
+You (the coding agent) can write the note yourself with the steps below. If the user wants the note written by a particular AI model instead (OpenAI, Gemini, Mistral, a company model, a local model), or wants no agent at all, run `note`: it makes the proof, screenshots and risk facts itself, asks their model only for the explanation, and checks the result. Any key works in `PROOF_PR_AI_KEY`: proof-pr recognizes most services from the key's first letters (Claude, Otari, Gemini `AQ.`/`AIza`, OpenAI, OpenRouter, Groq and more). For a key it cannot recognize, set one word in `.proof-pr.json`, such as `"ai": { "service": "mistral" }`, or `"url"` and `"model"` for any other OpenAI-style service. Never ask the user to paste a key into the chat. Then continue at step 6 (check) and 7 (preview).
 
 ## Steps
 

@@ -28,7 +28,7 @@ Run these inside your project folder:
         Photographs the page in the old code and in the new code, and marks what changed.
 
   note  [--base <branch>] [--test "<command>"] [--no-shots] [--reuse-only]
-        Writes the whole note with your AI model (any model: see "ai" in .proof-pr.json).
+        Writes the whole note with your AI model. Any key works: put it in PROOF_PR_AI_KEY.
         The tool makes the proof, screenshots and risk facts; the AI only explains them.
 
   check [note.md] [--base <branch>] [--json]
@@ -38,8 +38,8 @@ Run these inside your project folder:
         Without --yes: shows a preview and posts nothing (--open shows it in your browser, with pictures).
         With --yes: uploads pictures, then posts one comment on the pull request or merge request.
 
-  setup-ci [--platform github|gitlab|azure] [--test "<command>"]
-        [--ai-provider anthropic|openai] [--ai-model <name>] [--ai-url <address>] [--force]
+  setup-ci [--platform github|gitlab|azure] [--test "<command>"] [--ai-service <name>]
+        [--ai-model <name>] [--ai-url <address>] [--ai-provider anthropic|openai] [--force]
         Puts proof-pr into the project for the whole team: the skill, settings, and the pipeline.
         Writes files only; you commit them.
 
@@ -142,7 +142,7 @@ async function main() {
       reuseOnly: args.reuseOnly,
       log: (m) => console.log(m),
     });
-    console.log(`\nWrote the note with ${r.model} (${r.provider}): ${r.notePath}`);
+    console.log(`\nWrote the note with ${r.model} at ${r.service}: ${r.notePath}`);
     console.log(`Proof: ${r.proof ?? 'none'}. Screenshots: ${r.shots ? 'yes' : 'no'}.`);
     if (r.errors.length) {
       console.log(`\nThe note still has problems (it will not be posted until they are fixed):\n${r.errors.map((e) => `  - ${e}`).join('\n')}`);
@@ -204,6 +204,7 @@ async function main() {
       test: args.test,
       force: args.force,
       platform: args.platform,
+      aiService: args.aiService,
       aiProvider: args.aiProvider,
       aiModel: args.aiModel,
       aiUrl: args.aiUrl,
