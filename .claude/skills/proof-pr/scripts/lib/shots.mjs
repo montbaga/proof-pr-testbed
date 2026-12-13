@@ -165,6 +165,8 @@ export async function shots(cwd, opts = {}) {
     headSha: ch.headSha,
     pages,
     files,
+    summary: sections.map((s) => /\*\*What changed:\*\* (.+)/.exec(s)?.[1]).filter(Boolean),
+    block,
     blockHash: hashText(inner),
     createdAt: new Date().toISOString(),
   };

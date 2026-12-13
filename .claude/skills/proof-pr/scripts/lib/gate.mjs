@@ -68,7 +68,7 @@ export async function gate({ env = process.env, api } = {}) {
   const hasAi = env.HAS_AI_KEY === 'true';
   if (wantsAi && !hasAi) {
     await reply(
-      'The AI note is turned off in this repo (there is no `ANTHROPIC_API_KEY` secret), so only the checks are refreshed. To turn it on, add that secret in Settings, Secrets and variables, Actions.',
+      'The AI note is turned off in this repo (there is no `PROOF_PR_AI_KEY` secret), so only the checks are refreshed. To turn it on, add that secret in Settings, Secrets and variables, Actions, and choose your AI model in `.proof-pr.json`.',
     );
   }
   return output({

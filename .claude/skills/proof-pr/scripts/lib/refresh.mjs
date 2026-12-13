@@ -124,7 +124,7 @@ export async function refresh({ cwd, pr, base, api, env = process.env, post = tr
   }
 
   try {
-    body = await publishPictures(client, { root, text: body });
+    body = await publishPictures(client, { root, text: body, number: prNumber });
   } catch (e) {
     body = body.replace(SHOT_LINK, '(picture not uploaded)');
     body += `\n\nScreenshots could not be uploaded (${e.message}).`;

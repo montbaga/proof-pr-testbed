@@ -1,6 +1,6 @@
 # proof-pr
 
-A Claude Code skill that writes a pull request note with **real proof**, on **GitHub and GitLab**.
+A pull request note with **real proof**. Works on **GitHub, GitLab and Azure DevOps**, with **any AI model**.
 
 Other PR skills *say* the code works. proof-pr *shows* it.
 
@@ -13,15 +13,16 @@ Other PR skills *say* the code works. proof-pr *shows* it.
 | Risk ("can we undo this?") | The AI grades its own work | Rules find hard-to-undo changes; the AI cannot contradict them |
 | Secrets | Not checked | Keys and tokens block the post; test output is cleaned |
 | Posting | Some post or overwrite your PR description by themselves | Shows a preview, posts only after you say yes, never touches the description |
-| For the team | Each person installs it | Checks run on every push in GitHub or GitLab; anyone on the team can ask for a note from the PR page |
+| Which AI | One vendor | Any model: Claude, OpenAI, Azure OpenAI, Gemini, Mistral, Groq, OpenRouter, a company gateway, or a model on your own computer |
+| Where | GitHub only | GitHub, GitLab and Azure DevOps, on your computer or in the team's pipeline |
 
 ## Three ways to use it
 
-1. **On your computer**: type `/proof-pr` in Claude Code.
+1. **On your computer**: type `/proof-pr` in your coding agent, or run `proof-pr note` with any AI model.
 2. **Automatically on every push**: the pipeline runs the tests, screenshots and risk check, and keeps one comment up to date. Free, no AI.
-3. **On request, from the PR page**: a team member asks for a note written by Claude. Optional; needs an Anthropic API key.
+3. **On request, from the pull request page**: a team member asks for a note written by your AI model. Optional.
 
-## 1. On your computer
+## On your computer
 
 Needs Node 18 or newer and git. Screenshots need Node 22 or newer and Chrome or Edge. No packages.
 
@@ -29,77 +30,86 @@ Needs Node 18 or newer and git. Screenshots need Node 22 or newer and Chrome or 
 node scripts/install-skill.mjs
 ```
 
-Start a new Claude Code session, open your project, and type `/proof-pr`. Claude:
+Start a new session of your coding agent, open your project, and type `/proof-pr`. It:
 
 1. Gets the facts: changed files, which tests to run, whether pages changed, secrets, risky changes.
-2. Runs the test on the old code and on the new code (**FIXED**, **STILL PASSES**, **BROKEN**, **STILL FAILS**).
-3. Takes before and after screenshots when pages change, and looks at them.
+2. Runs the test on the old code and on the new code (**FIXED**, **STILL PASSES**, **BROKEN**, **STILL FAILS**), and names any failing tests.
+3. Takes before and after screenshots when pages change.
 4. Writes a short note and checks it: no made-up names, no secrets, no edited results.
-5. Shows you a preview (`--open` shows it in your browser with the pictures), and posts only after you say yes.
+5. Shows you a preview (`post --open` shows it in your browser with the pictures), and posts only after you say yes.
 
-## 2 and 3. For the whole team
+No coding agent? `proof-pr note` writes the whole note with your AI model, then `proof-pr post --open` and `proof-pr post --yes`.
 
-Run this once in the project (Claude offers it too):
+## Any AI model
+
+The tool makes the facts (tests, pictures, risk). The AI model only writes the explanation around them: one sentence on why, a small drawing, a sentence on risk, and where to start reading. The result must pass the same checks. If the model makes up a name, it is told and tries again; if it keeps getting it wrong, its drawing is left out.
+
+Choose the model in `.proof-pr.json` and put the key in `PROOF_PR_AI_KEY` (a pipeline secret, or an environment variable on your computer):
+
+| AI | `.proof-pr.json` |
+|---|---|
+| Claude (the default) | nothing, or `"ai": { "model": "claude-sonnet-5-5" }` to pick another Claude model |
+| OpenAI | `"ai": { "provider": "openai", "model": "<model>" }` |
+| Azure OpenAI | `"ai": { "provider": "openai", "url": "https://<resource>.openai.azure.com/openai/deployments/<deployment>?api-version=2024-10-21", "model": "<deployment>", "keyHeader": "api-key" }` |
+| Google Gemini | `"ai": { "provider": "openai", "url": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "<model>" }` |
+| Mistral, Groq, OpenRouter, a company gateway | `"ai": { "provider": "openai", "url": "<their OpenAI-style address>", "model": "<model>" }` |
+| Ollama or LM Studio on your computer | `"ai": { "provider": "openai", "url": "http://localhost:11434/v1", "model": "<model>", "keyless": true }` |
+
+`"provider": "openai"` means "any service that speaks the OpenAI-style chat API", which almost all do. `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` also work in place of `PROOF_PR_AI_KEY`.
+
+## For the whole team
+
+Run this once in the project (your coding agent offers it too):
 
 ```sh
 node <path>/scripts/proof-pr.mjs setup-ci --test "npm test"
+# another AI model, for example:
+node <path>/scripts/proof-pr.mjs setup-ci --test "npm test" --ai-provider openai --ai-model <model>
 ```
 
-It finds out whether the project is on GitHub or GitLab and writes files. It does not commit them; you look and commit:
+It finds out whether the project is on GitHub, GitLab or Azure DevOps, and writes files. It does not commit them; you look and commit:
 
-- `.claude/skills/proof-pr/`: the skill, so **everyone who opens the project in Claude Code gets `/proof-pr`**, and the pipeline needs nothing from outside the project.
-- `.proof-pr.json`: settings, such as the test command and screenshot pages.
-- GitHub: `.github/workflows/proof-pr.yml`. GitLab: `.gitlab/proof-pr.gitlab-ci.yml` (and an `include` in `.gitlab-ci.yml`).
+- `.claude/skills/proof-pr/`: the skill, so **everyone who opens the project in their coding agent gets `/proof-pr`**, and the pipeline needs nothing from outside the project. (If your `.gitignore` hides `.claude/`, setup-ci tells you to add it with `git add -f`.)
+- `.proof-pr.json`: settings: the test command, screenshot pages, the AI model.
+- The pipeline: `.github/workflows/proof-pr.yml`, `.gitlab/proof-pr.gitlab-ci.yml`, or `.azure-pipelines/proof-pr.yml` and `.azure-pipelines/proof-pr-note.yml`.
 
-### On GitHub
+| | GitHub | GitLab | Azure DevOps |
+|---|---|---|---|
+| Every push to a pull request | Checks run, one comment is updated | Same | Same |
+| Ask for an AI note | Comment `/proof-pr` | Click **Run** on the `proof-pr-note` job | Click **Queue** on the `proof-pr-note` check |
+| Checks only, now | Comment `/proof-pr refresh` | Run the `proof-pr` job again | Queue the `proof-pr` check again |
+| Who may ask | People with write access | Team members who may run pipelines | Team members who may queue builds |
+| Login for comments | Built in | `PROOF_PR_GITLAB_TOKEN` (project access token, `api` scope) | Built in (`System.AccessToken`), after one permission (below) |
+| AI key (optional) | Secret `PROOF_PR_AI_KEY` | Masked variable `PROOF_PR_AI_KEY` | Secret variable `PROOF_PR_AI_KEY` on the note pipeline |
 
-| What | How |
-|---|---|
-| Every push to a PR | Checks run and one comment ("proof-pr: latest push") is updated |
-| Ask for a Claude note | Comment `/proof-pr` on the PR |
-| Checks only, now | Comment `/proof-pr refresh` |
-| Who may ask | People with write access to the repo. Others are ignored. |
+**GitHub:** the `/proof-pr` comment works once the workflow file is on the main branch.
 
-Settings, Secrets and variables, Actions:
+**GitLab:** if your pipeline has no `test` stage, change `stage:` in `.gitlab/proof-pr.gitlab-ci.yml`. GitLab cannot start a pipeline from a comment without an extra server, so the request is a button.
 
-- `ANTHROPIC_API_KEY` (optional): turns on Claude notes. Without it, `/proof-pr` refreshes the checks and says the AI note is off.
-- Nothing else. The workflow uses GitHub's own login for the run.
+**Azure DevOps:** Azure Repos starts pull request pipelines through branch policies:
 
-The `/proof-pr` comment works once the workflow file is on the main branch.
+1. Pipelines, New pipeline: create one from `.azure-pipelines/proof-pr.yml` and one from `.azure-pipelines/proof-pr-note.yml`.
+2. Project settings, Repositories, your repository, Policies, your main branch, Build validation: add `proof-pr` with an **Automatic** trigger and `proof-pr-note` with a **Manual** trigger, both **Optional**.
+3. Project settings, Repositories, Security: give "*project* Build Service" the permission **Contribute to pull requests**.
 
-### On GitLab
-
-| What | How |
-|---|---|
-| Every push to a merge request | Checks run and one comment is updated |
-| Ask for a Claude note | Click **Run** on the `proof-pr-note` job in the merge request's pipeline |
-| Who may ask | Team members who may run pipelines on that branch (GitLab decides) |
-
-GitLab cannot start a pipeline from a comment without an extra server, so on GitLab the request is a button.
-
-Settings, CI/CD, Variables (mark both as masked):
-
-- `PROOF_PR_GITLAB_TOKEN` (needed): a project access token with the `api` scope, so the pipeline can comment.
-- `ANTHROPIC_API_KEY` (optional): turns on Claude notes.
-
-If your pipeline has no `test` stage, change `stage:` in `.gitlab/proof-pr.gitlab-ci.yml`.
+proof-pr's comment is a closed thread, so it never counts as an open review comment that would block completing the pull request.
 
 ### What the automatic comment says
 
-On each push it runs the proof (and screenshots, if set up) again, shows the Risk facts, and says whether the Claude note still matches the code. It lists names in the note that no longer exist. It never changes the note itself.
+On each push it runs the proof (and screenshots, if set up) again, names any failing tests, shows the Risk facts, and says whether the AI note still matches the code. It lists names in the note that no longer exist. It never changes the note itself.
 
 ### Safety
 
-- **Claude never gets the GitHub or GitLab login.** In the pipeline Claude only writes the note file, and may only run proof-pr and read git. A separate step that is not the AI posts it.
-- **Your tests never see any login or the AI key.** They are removed before any of your code runs.
-- **Strangers cannot start it.** On GitHub only people with write access can; on GitLab only team members can press Run.
-- **Fork code never runs with your secrets.** A `/proof-pr` comment on a PR from a fork is refused. Automatic checks on fork PRs run without secrets, and the result goes to the job summary.
-- The checkout does not keep the login in git's settings (`persist-credentials: false`).
+- **The AI never gets the code platform login, and runs none of the pull request's code.** In the pipeline, the AI step only reuses the test results and pictures the checks step already made. A separate step that is not the AI posts the note.
+- **Your tests never see any login or AI key.** They are removed before any of your code runs.
+- **Strangers cannot start it.** Only team members can ask for a note.
+- **Fork code never runs with your secrets.** On GitHub, a `/proof-pr` comment on a PR from a fork is refused; automatic checks on fork PRs run without secrets, and the result goes to the job summary.
+- The checkout does not keep the login in git's settings.
 - GitHub: the workflow may write to the repo only when screenshots are set up, and then only to save pictures on the `proof-pr-assets` branch.
 
 ### Cost
 
-The automatic checks are free (only pipeline minutes). A Claude note costs Anthropic API usage each time someone asks for one. To limit it, set `"ai": { "maxTurns": 30 }` or a smaller `"model"` in `.proof-pr.json`.
+The automatic checks are free (only pipeline minutes). An AI note costs whatever your AI provider charges for one request, each time someone asks for one. A local model costs nothing.
 
 ## Commands
 
@@ -109,24 +119,26 @@ Run these inside your project:
 node <path>/scripts/proof-pr.mjs info
 node <path>/scripts/proof-pr.mjs prove --test "npm test"
 node <path>/scripts/proof-pr.mjs shots --page index.html --root site --phone
+node <path>/scripts/proof-pr.mjs note                     # the whole note, written by your AI model
 node <path>/scripts/proof-pr.mjs check note.md
-node <path>/scripts/proof-pr.mjs post note.md --open     # preview only, in your browser
-node <path>/scripts/proof-pr.mjs post note.md --yes      # uploads pictures, then posts
-node <path>/scripts/proof-pr.mjs setup-ci                # set up for the team (writes files only)
+node <path>/scripts/proof-pr.mjs post --open              # preview only, in your browser
+node <path>/scripts/proof-pr.mjs post --yes               # uploads pictures, then posts
+node <path>/scripts/proof-pr.mjs setup-ci                 # set up for the team (writes files only)
 ```
 
-Used by the pipeline: `refresh` (checks and the automatic comment), `gate` (GitHub: who may start a run from a comment), `ai-note` (Claude writes the note).
+Used by the pipeline: `refresh` (checks and the automatic comment), `gate` (GitHub: who may start a run from a comment).
 
 Useful options:
 
 - `--base <branch>`: the branch the PR goes into (found by itself if you leave it out).
-- `--link node_modules`: reuse your installed packages in both copies.
+- `--link node_modules`: reuse your installed packages in both copies of the code.
 - `--setup "npm ci"`: install packages fresh in both copies.
 - `prove --bring <file>`: copy another file from the PR into the old code.
 - `prove --no-bring-tests`: do not copy the PR's test files into the old code.
 - `shots --selector "#card"`: photograph only one part of the page.
 - `shots --serve "npm run dev" --port 5173 --page /`: for apps that need their own server.
 - `shots --width 1440`, `--phone`, `--no-crop`.
+- `note --reuse-only`: never run the project's code, only reuse results already made (what pipelines use).
 
 ## Settings file
 
@@ -138,7 +150,7 @@ Useful options:
   "setup": "npm ci",
   "link": ["node_modules"],
   "shots": [{ "page": "index.html", "root": "site", "phone": true }],
-  "ai": { "maxTurns": 40, "model": "claude-sonnet-5-5" },
+  "ai": { "provider": "openai", "url": "https://api.openai.com/v1", "model": "<model>" },
   "oneWay": [{ "path": "billing/**", "why": "moves real money" }],
   "wide": [{ "path": "shared/**", "why": "used by every app" }],
   "ignore": ["docs/**"]
@@ -149,13 +161,19 @@ Built-in risk rules already cover database migrations, SQL, CI workflow files, c
 
 ## Pictures
 
-GitHub has no simple way for a tool to attach a picture to a comment, so proof-pr saves pictures on a separate branch called `proof-pr-assets` and links to them at that exact commit. Your PR's branch is never touched. On GitLab, pictures are uploaded to the project like a normal comment attachment. If the project is public, the pictures are public too, which is why Claude looks at them first.
+- **GitHub** has no simple way for a tool to attach a picture to a comment, so proof-pr saves pictures on a separate branch called `proof-pr-assets` and links to them at that exact commit. Your PR's branch is never touched.
+- **GitLab**: uploaded to the project like a normal comment attachment.
+- **Azure DevOps**: attached to the pull request itself.
+
+If the project is public, the pictures are public too, which is why they are shown to you before posting.
 
 ## Logins on your computer
 
-GitHub: `GH_TOKEN`, `GITHUB_TOKEN`, the `gh` tool, then the login git saved when you last pushed. GitLab: `PROOF_PR_GITLAB_TOKEN`, `GITLAB_TOKEN`, then git's saved login. For your own GitLab server, set `PROOF_PR_GITLAB_URL`. The token stays in memory and goes only to that server.
+- GitHub: `GH_TOKEN`, `GITHUB_TOKEN`, the `gh` tool, then the login git saved when you last pushed.
+- GitLab: `PROOF_PR_GITLAB_TOKEN`, `GITLAB_TOKEN`, then git's saved login. For your own GitLab server, set `PROOF_PR_GITLAB_URL`.
+- Azure DevOps: `PROOF_PR_AZURE_TOKEN` (a personal access token with "Code: Read & write"), then git's saved login.
 
-Before posting, proof-pr checks that the PR is at the same commit as your code, so the proof matches what reviewers see.
+The token stays in memory and goes only to that platform. Before posting, proof-pr checks that the pull request is at the same commit as your code, so the proof matches what reviewers see.
 
 ## Tests
 

@@ -12,7 +12,13 @@ export const SECRET_ENV = [
   'PROOF_PR_GITLAB_TOKEN',
   'GITLAB_TOKEN',
   'GL_TOKEN',
+  'SYSTEM_ACCESSTOKEN',
+  'PROOF_PR_AZURE_TOKEN',
+  'AZURE_DEVOPS_EXT_PAT',
 ];
+
+/** AI keys: the AI step needs them, the code being tested never does. */
+export const AI_KEY_ENV = ['PROOF_PR_AI_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
 
 /** Run a program directly (no shell). Returns { code, out, err }. */
 export function run(cmd, args, { cwd, input, env, raw = false } = {}) {
@@ -34,7 +40,7 @@ export function runShell(command, { cwd, timeoutMs }) {
   // If a test runner started proof-pr, its settings must not leak into the user's own tests.
   delete env.NODE_TEST_CONTEXT;
   // The code being tested never gets a GitHub or GitLab login, or the AI key, even in a pipeline.
-  for (const k of [...SECRET_ENV, 'ANTHROPIC_API_KEY']) delete env[k];
+  for (const k of [...SECRET_ENV, ...AI_KEY_ENV]) delete env[k];
   const start = Date.now();
   const r = spawnSync(command, {
     cwd,
