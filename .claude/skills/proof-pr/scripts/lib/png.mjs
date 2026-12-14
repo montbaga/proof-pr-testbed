@@ -214,7 +214,53 @@ function drawBox(data, width, height, box) {
  * Compare two pictures. The difference picture is the new picture in full colour,
  * with red boxes around every area that changed.
  */
-export function comparePng(beforeBuf, afterBuf, { threshold = 32 } = {}) {
+/** Does this area of the new picture match the old picture moved by d pixels? (A few stray pixels are allowed.) */
+function matchesAt(area, d, same, ignore, width, { step = 3, allowed = 0.02 } = {}) {
+  let samples = 0;
+  for (let y = area.y; y <= area.bottom; y += step) for (let x = area.x; x <= area.right; x += step) samples++;
+  const limit = Math.floor(samples * allowed);
+  let misses = 0;
+  for (let y = area.y; y <= area.bottom; y += step) {
+    for (let x = area.x; x <= area.right; x += step) {
+      if (ignore[y * width + x] || same(x, y - d, x, y)) continue;
+      if (++misses > limit) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Content can move by different amounts in different places (things added in two spots). Each changed area is
+ * tested in thin strips: a strip that appears in the old picture somewhere above or below only moved, and is
+ * not boxed. Moves found once are tried first on the next strips, so long pages stay fast.
+ */
+function clearMoved(mask, width, height, same, ignore, { strip = 16, maxShift = 800, searches = 60 } = {}) {
+  const known = [];
+  let searched = 0;
+  let moved = 0;
+  for (const box of changeBoxes(mask, width, height, { pad: 0 })) {
+    let touched = false;
+    for (let y0 = box.y; y0 <= box.bottom; y0 += strip) {
+      const area = { x: box.x, right: box.right, y: y0, bottom: Math.min(box.bottom, y0 + strip - 1) };
+      let d = known.find((k) => matchesAt(area, k, same, ignore, width));
+      if (d === undefined && searched < searches) {
+        searched++;
+        for (let k = 1; k <= maxShift * 2 && d === undefined; k++) {
+          const offset = k % 2 ? (k + 1) / 2 : -k / 2;
+          if (matchesAt(area, offset, same, ignore, width)) d = offset;
+        }
+        if (d !== undefined) known.push(d);
+      }
+      if (d === undefined) continue;
+      touched = true;
+      for (let y = area.y; y <= area.bottom; y++) mask.fill(0, y * width + area.x, y * width + area.right + 1);
+    }
+    if (touched) moved++;
+  }
+  return moved;
+}
+
+export function comparePng(beforeBuf, afterBuf, { threshold = 32, afterAgain = null } = {}) {
   const a = decodePng(beforeBuf);
   const b = decodePng(afterBuf);
   const width = Math.max(a.width, b.width);
@@ -229,16 +275,41 @@ export function comparePng(beforeBuf, afterBuf, { threshold = 32 } = {}) {
       Math.max(Math.abs(a.data[ia] - b.data[ib]), Math.abs(a.data[ia + 1] - b.data[ib + 1]), Math.abs(a.data[ia + 2] - b.data[ib + 2])) <= threshold
     );
   };
+
+  // Parts that differ between two pictures of the same new page change on every load (live timings, clocks,
+  // random examples). They say nothing about the pull request, so they are never boxed.
+  const unstable = new Uint8Array(width * height);
+  let unstableCount = 0;
+  if (afterAgain) {
+    const c = decodePng(afterAgain);
+    const near = 6;
+    for (let y = 0; y < Math.min(b.height, c.height); y++) {
+      for (let x = 0; x < Math.min(b.width, c.width); x++) {
+        const ib = (y * b.width + x) * 4;
+        const ic = (y * c.width + x) * 4;
+        const differs =
+          Math.max(Math.abs(b.data[ib] - c.data[ic]), Math.abs(b.data[ib + 1] - c.data[ic + 1]), Math.abs(b.data[ib + 2] - c.data[ic + 2])) > threshold;
+        if (!differs) continue;
+        unstableCount++;
+        for (let yy = Math.max(0, y - near); yy <= Math.min(height - 1, y + near); yy++) {
+          unstable.fill(1, yy * width + Math.max(0, x - near), yy * width + Math.min(width, x + near + 1));
+        }
+      }
+    }
+  }
+
   // When something was added or removed, everything under it moves. Moved is not changed:
   // a pixel that matches the old picture shifted by the change in page height counts as unchanged.
   const shift = b.height - a.height;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
+      if (unstable[y * width + x]) continue;
       if (same(x, y, x, y)) continue;
       if (shift !== 0 && same(x, y - shift, x, y)) continue;
       mask[y * width + x] = 1;
     }
   }
+  const moved = clearMoved(mask, width, height, same, unstable);
   let changed = 0;
   let top = height;
   let bottom = -1;
@@ -273,6 +344,8 @@ export function comparePng(beforeBuf, afterBuf, { threshold = 32 } = {}) {
     percent: (changed / (width * height)) * 100,
     rows: bottom >= 0 ? { top, bottom } : null,
     boxes,
+    moved,
+    unstable: unstableCount > 0,
     sizeChanged: a.width !== b.width || a.height !== b.height,
     png: encodePng({ width, height, data: out }),
   };
