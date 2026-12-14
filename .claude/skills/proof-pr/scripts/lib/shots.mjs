@@ -33,6 +33,10 @@ function describe(diff, before, after) {
   const areas = diff.boxes?.length ?? 0;
   let text = `${areas} area${areas === 1 ? '' : 's'} changed (${pct} of the picture), between ${diff.rows.top} px and ${diff.rows.bottom} px from the top of the page.`;
   if (diff.sizeChanged) text += ` The page size changed too (${before.size.width}×${before.size.height} → ${after.size.width}×${after.size.height}).`;
+  const skipped = [];
+  if (diff.moved) skipped.push(`${diff.moved} area${diff.moved === 1 ? '' : 's'} that only moved`);
+  if (diff.unstable) skipped.push('parts that change on every load, like live timings');
+  if (skipped.length) text += ` Not boxed: ${skipped.join(', and ')}.`;
   return text;
 }
 
@@ -77,7 +81,10 @@ export async function shots(cwd, opts = {}) {
               continue;
             }
             const url = `http://127.0.0.1:${server.port}/${page.replace(/^\/+/, '')}`;
-            raw[key][side] = await browser.shoot(url, { ...view, full: !opts.selector, selector: opts.selector, waitMs: Number(opts.wait ?? 400) });
+            const shotOptions = { ...view, full: !opts.selector, selector: opts.selector, waitMs: Number(opts.wait ?? 400) };
+            raw[key][side] = await browser.shoot(url, shotOptions);
+            // The new page is photographed twice: what differs between the two changes on every load.
+            if (side === 'after' && raw[key].after.png) raw[key].afterAgain = (await browser.shoot(url, shotOptions)).png;
           }
         }
       } finally {
@@ -104,7 +111,7 @@ export async function shots(cwd, opts = {}) {
       let diff = null;
       if (before.png && after.png) {
         try {
-          diff = comparePng(before.png, after.png);
+          diff = comparePng(before.png, after.png, { afterAgain: raw[`${page}|${viewName}`].afterAgain });
         } catch {}
       }
       // Long pages are cut to the changed part (or the top, if nothing changed), so the pictures stay readable.
@@ -154,7 +161,7 @@ export async function shots(cwd, opts = {}) {
   else if (siteRoot !== '.') facts.push(`- Pages served from ${codeSpan(siteRoot)}`);
   if (opts.setup) facts.push(`- Setup command (run on both): ${codeSpan(opts.setup)}`);
   if (wt.linked.length) facts.push(`- Linked from the project folder (the same for both): ${wt.linked.map(codeSpan).join(', ')}`);
-  facts.push('- Animations were turned off so both pictures are taken the same way.');
+  facts.push('- Animations were turned off so both pictures are taken the same way, and the new page was photographed twice to spot parts that change on every load.');
 
   const inner = [...facts, '', sections.join('\n\n')].join('\n');
   const block = `<!-- proof-pr:shots id=${id} -->\n\n${inner}\n\n<!-- /proof-pr:shots -->`;
