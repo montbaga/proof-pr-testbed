@@ -73,6 +73,43 @@ function pairView(oldLine, newLine) {
 }
 
 const short = (line) => (line.trim().length > 100 ? `${line.trim().slice(0, 100)}...` : line.trim());
+
+/**
+ * Make a drawing easy to read: when a long line was changed, show only the part around the change
+ * (so the one new word stands out), and cut very long added or removed lines.
+ */
+export function tidyDrawing(drawing, { long = 80, cut = 140 } = {}) {
+  const lines = String(drawing ?? '').split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; ) {
+    if (!lines[i].startsWith('-') && !lines[i].startsWith('+')) {
+      out.push(lines[i++]);
+      continue;
+    }
+    const removed = [];
+    while (i < lines.length && lines[i].startsWith('-')) removed.push(lines[i++].slice(1).trim());
+    const added = [];
+    while (i < lines.length && lines[i].startsWith('+')) added.push(lines[i++].slice(1).trim());
+    const pairs = Math.min(removed.length, added.length);
+    const minus = [];
+    const plus = [];
+    for (let k = 0; k < pairs; k++) {
+      if (removed[k].length > long || added[k].length > long) {
+        const [o, n] = pairView(removed[k], added[k]);
+        minus.push(o);
+        plus.push(n);
+      } else {
+        minus.push(removed[k]);
+        plus.push(added[k]);
+      }
+    }
+    const clip = (t) => (t.length > cut ? `${t.slice(0, cut - 20)}...` : t);
+    minus.push(...removed.slice(pairs).map(clip));
+    plus.push(...added.slice(pairs).map(clip));
+    out.push(...minus.map((t) => `- ${t}`), ...plus.map((t) => `+ ${t}`));
+  }
+  return out.join('\n');
+}
 const useful = (t) => t.trim().length >= 3 && /[A-Za-z0-9]/.test(t);
 
 /** A correct drawing made by the tool from the change itself: up to 3 files, a few changed lines each. */

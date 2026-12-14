@@ -1,7 +1,7 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { repoRoot, git, short, shownBase, changeSet } from './git.mjs';
-import { DRAWING_MARKER, autoDrawing } from './drawing.mjs';
+import { DRAWING_MARKER, autoDrawing, tidyDrawing } from './drawing.mjs';
 import { loadConfig } from './config.mjs';
 import { gatherInfo } from './info.mjs';
 import { prove, latestRecord } from './prove.mjs';
@@ -27,6 +27,7 @@ Answer with one JSON object and nothing else:
   "start_here": [{ "file": "path/of/a/changed/file", "why": "short reason to open it first" }]
 }
 The drawing is a small diff, at most 12 lines, from at most 3 files. For each file: one line with the file path, then the removed lines starting with "-" and the added lines starting with "+". Copy the lines exactly as they are in the change; you may shorten a long line with ... at its start or end, keeping the part that changed. Show only lines that really changed. Never describe the code in the drawing, and never show a nearby line that did not change.
+Pick the lines that matter most: the lines that change what the code does. For a test file, show the line that checks something (assert, expect, should), not setup lines such as imports. When a change has many files, draw the 2 or 3 files that matter most, not the tests or settings files first.
 Give one to three entries in start_here.`;
 
 function parseAnswer(text) {
@@ -136,6 +137,7 @@ export async function writeNote(cwd, { base, test, noShots = false, reuseOnly = 
     log(`Asking ${settings.model} (try ${attempt})`);
     try {
       answer = parseAnswer(await complete(settings, { system: SYSTEM, user: ask }, fetchImpl));
+      answer.drawing = tidyDrawing(answer.drawing);
     } catch (e) {
       if (/^The AI/.test(e.message)) throw e;
       problems = [`The answer was not the JSON object asked for (${e.message}).`];
