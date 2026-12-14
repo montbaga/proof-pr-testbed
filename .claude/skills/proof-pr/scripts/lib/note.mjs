@@ -191,6 +191,7 @@ export async function writeNote(cwd, { base, test, noShots = false, reuseOnly = 
   let answer;
   let text;
   let problems = [];
+  let checkErrors = [];
   for (let attempt = 1; attempt <= 3; attempt++) {
     const ask = problems.length
       ? `${user}\n\nYour previous answer was:\n${JSON.stringify(answer ?? {}, null, 2)}\n\nIt had these problems. Fix them and answer again with JSON only:\n- ${problems.join('\n- ')}`
@@ -202,7 +203,15 @@ export async function writeNote(cwd, { base, test, noShots = false, reuseOnly = 
       // No drawing from the model: the tool draws the real changed lines itself.
       if (!answer.drawing) Object.assign(answer, { drawing: autoDrawing(ch), drawingByTool: true });
     } catch (e) {
-      if (e.tooBig && !shrunk) {
+      // Some services answer with nothing, often when the question got long (the change, plus the last answer).
+      const empty = /^The AI model gave no text/.test(e.message);
+      if (empty && text) {
+        // An earlier try gave a usable note: keep it. Its leftover check errors are handled below.
+        log(`${e.message} Keeping the answer from the try before.`);
+        problems = checkErrors;
+        break;
+      }
+      if ((e.tooBig || empty) && !shrunk) {
         shrunk = true;
         budget = Math.max(15000, Math.floor(budget / 3));
         log(`${e.message.split('.')[0]}. Trying again with a smaller part of the change (${budget} characters).`);
@@ -216,6 +225,7 @@ export async function writeNote(cwd, { base, test, noShots = false, reuseOnly = 
     }
     text = assemble({ answer, proofBlock: proof?.block, proofText, shotBlocks: shot ? [shot.block] : [], riskBlock: info.riskBlock, model: settings.model, oneWay: info.risk.oneWay.length > 0, links });
     const errors = checkNote(root, text, { base }).errors;
+    checkErrors = errors;
     // Long, tangled sentences go back to the model too. They never block the note: after the last try it is kept.
     const writing = writingProblems(answer);
     problems = [...errors, ...writing];

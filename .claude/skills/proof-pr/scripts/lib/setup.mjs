@@ -94,8 +94,8 @@ ${node ? '      - name: Install packages\n        run: npm ci\n' : ''}      - na
         run: node ${TOOL} note --reuse-only --base "$BASE" \${{ needs.gate.outputs.note == 'auto' && '--auto' || '' }}
         env:
           PROOF_PR_AI_KEY: \${{ secrets.PROOF_PR_AI_KEY }}
-      - name: Post the note (into the one proof-pr comment)
-        if: needs.gate.outputs.note != 'skip'
+      - name: Post the note (into the one proof-pr comment; if the AI failed, the comment says so)
+        if: \${{ !cancelled() && needs.gate.outputs.note != 'skip' }}
         run: node ${TOOL} post --yes --if-note --into-checks --pr "$PR" --base "$BASE"
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
@@ -153,8 +153,10 @@ proof-pr-note:
     - if [ -z "$PROOF_PR_AI_KEY" ]; then echo "The AI note is off in this project. Add a masked CI/CD variable PROOF_PR_AI_KEY to turn it on."; exit 0; fi
     - export PROOF_PR_AI_KEY_SET=true
     - PROOF_PR_AI_KEY= node "$PROOF_PR_TOOL" refresh --note request
-    - PROOF_PR_GITLAB_TOKEN= CI_JOB_TOKEN= node "$PROOF_PR_TOOL" note --reuse-only
+    # If the AI fails, the next line still runs and the comment says so; then the job shows the failure.
+    - PROOF_PR_GITLAB_TOKEN= CI_JOB_TOKEN= node "$PROOF_PR_TOOL" note --reuse-only || NOTE_FAILED=1
     - PROOF_PR_AI_KEY= node "$PROOF_PR_TOOL" post --yes --if-note --into-checks
+    - exit \${NOTE_FAILED:-0}
 `;
 }
 
@@ -205,7 +207,8 @@ ${node ? '  - script: npm ci\n    displayName: Install packages\n' : ''}  - scri
     env:
       PROOF_PR_AI_KEY: $(PROOF_PR_AI_KEY)
   - script: node ${TOOL} post --yes --if-note --into-checks
-    displayName: Post the note (into the one proof-pr comment)
+    displayName: Post the note (into the one proof-pr comment; if the AI failed, the comment says so)
+    condition: succeededOrFailed()
     env:
       SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 `;
