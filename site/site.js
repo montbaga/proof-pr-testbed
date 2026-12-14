@@ -168,6 +168,8 @@ export class AssistantMount {
         // The notice's "See the full report" shows the report here, on the Report tab.
         reportPage: siteBase,
         openReport: (url) => document.dispatchEvent(new CustomEvent("customs:inspect", { detail: { url } })),
+        // The recall list this site publishes, the same one the desk reads.
+        recalls: new URL("receipts/recalls.json", siteBase).href,
         // 4. The same switch turns the AI double-check on for partners.
         semanticJudge: () => desk.aiCheckOn,
       });

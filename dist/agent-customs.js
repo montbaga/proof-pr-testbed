@@ -1,4 +1,4 @@
-// Agent Customs 1.2.12: the one-line install and the guard, in one file.
+// Agent Customs 1.3.0: the one-line install and the guard, in one file.
 // Built by tools/make-bundle.mjs from these files; edit them, not this one.
 // Apache License 2.0. Files under site/runtime/ are Cognizant's Open Agentic Web runtime,
 // unmodified, also under the Apache License 2.0.
@@ -18,6 +18,8 @@
 //   site/customs/locks.js
 //   site/customs/pins.js
 //   site/customs/protocols.js
+//   site/customs/recalls.js
+//   site/customs/receipts.js
 //   site/customs/rules.js
 //   site/customs/unicode.js
 //   site/runtime/generated/graph.gen.mjs
@@ -72,6 +74,8 @@ const VERDICTS = {
   DENIED: { code: "DENIED", stamp: "Entry denied", title: "Entry denied", tone: "bad" },
   INVALID: { code: "INVALID", stamp: "Papers not in order", title: "Papers not in order", tone: "bad" },
   UNREADABLE: { code: "UNREADABLE", stamp: "Could not inspect", title: "Could not inspect", tone: "warn" },
+  // Not a result of the rules: the network is on Agent Customs' signed recall list (recalls.js).
+  RECALLED: { code: "RECALLED", stamp: "Recalled", title: "Recalled", tone: "bad" },
 };
 
 const LOOPBACK = /^(localhost|127(?:\.\d+){3}|\[::1\])$/i;
@@ -2652,6 +2656,8 @@ __modules["site/customs/guard-notice.js"] = () => {
 // reads the whole page cannot hand that network's words to the AI. The full report shows
 // them, on the Agent Customs page.
 
+const { recallDate, recallReason, recallRequestUrl } = __require("site/customs/recalls.js");
+
 const DEFAULT_REPORT_PAGE = "https://montbaga.github.io/agent-customs/";
 
 const SEVERITY_ORDER = ["spec", "critical", "high", "medium", "low", "info"];
@@ -2690,7 +2696,12 @@ function noticeContent(report, { reportPage = DEFAULT_REPORT_PAGE } = {}) {
   const changed = Boolean(report.drift?.changed);
   const pinned = Boolean(report.guard?.pinned);
   let tone, title, lines;
-  if (decision === "refused") {
+  if (decision === "refused" && report.recall) {
+    tone = "bad";
+    title = `Blocked ${who}`;
+    lines = [`It is on the Agent Customs recall list since ${recallDate(report.recall.recalledAt)}: ${recallReason(report.recall)}. It was not contacted, and nothing from it ran.`,
+      "Your assistant was told why, in Agent Customs' own words."];
+  } else if (decision === "refused") {
     tone = "bad";
     title = `Blocked ${who}`;
     lines = [report.verdict.code === "INVALID"
@@ -2791,12 +2802,25 @@ function showGuardNotice(report, { reportPage, openReport } = {}) {
 }
 
 /**
+ * The recall requests a canary notice offers: one per partner network in the turn.
+ *
+ * :param partners: The partner network addresses.
+ * :return: [{label, href}]
+ */
+function recallLinks(partners = []) {
+  const links = partners.map((url) => ({ url, href: recallRequestUrl(url) })).filter((l) => l.href).slice(0, 3);
+  if (links.length === 1) return [{ label: "Report it, so other sites block it too", href: links[0].href }];
+  return links.map((l) => ({ label: `Report ${new URL(l.url).host}`, href: l.href }));
+}
+
+/**
  * Show that a lock kept a secret back or blocked an unsafe runtime reply (locks.js).
  *
- * :param event: {lock, kind, where, reason} from the lock.
+ * :param event: {lock, kind, where, reason, partners} from the lock. A canary notice (lock 3)
+ *   offers a recall request for each partner network in partners.
  * :return: true once the notice is on the page.
  */
-function showLockNotice({ lock = 1, kind, where, reason = "" }) {
+function showLockNotice({ lock = 1, kind, where, reason = "", partners = [] }) {
   const tone = TONE.bad;
   const ink = `color-mix(in oklab, ${tone} 72%, currentColor)`;
   const box = el("section", "", `margin:10px 0;padding:12px 14px 12px 16px;border-radius:14px;border:1px solid color-mix(in oklab, ${tone} 45%, transparent);border-left:4px solid ${tone};background:color-mix(in oklab, ${tone} 9%, transparent);font-family:inherit;font-size:14px;line-height:1.5;max-width:680px;overflow-wrap:anywhere`);
@@ -2815,9 +2839,21 @@ function showLockNotice({ lock = 1, kind, where, reason = "" }) {
     : isReplyBlock
       ? `${reason ? `${reason}. ` : ""}Nothing from that reply reached the assistant or the page.`
       : "Card numbers, bank account numbers, keys and passwords never go to a partner's assistant, an outside tool or a website action a partner could have prompted. Nothing was sent.";
+  const actions = el("div", "", "display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;margin-top:4px");
+  const reports = isCanaryTrip ? recallLinks(partners) : [];
+  for (const { label, href } of reports) {
+    const link = el("a", label, `font-weight:600;color:inherit;text-decoration:underline;text-decoration-color:${tone};text-underline-offset:3px`);
+    link.href = href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    actions.append(link);
+  }
+  if (reports.length) {
+    actions.style.marginTop = "10px";
+    actions.append(el("span", "Opens a public request on GitHub with only the partner's address.", "flex-basis:100%;font-size:12.5px;opacity:.72"));
+  }
   box.append(head, el("p", titleText, "margin:6px 0 4px;font-size:15px;font-weight:600"),
-    el("p", detailText, "margin:0 0 4px;opacity:.88"),
-    el("div", "", "display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:4px"));
+    el("p", detailText, "margin:0 0 4px;opacity:.88"), actions);
   place(box);
   return true;
 }
@@ -2867,7 +2903,7 @@ function el(tag, text, css) {
   if (css) node.style.cssText = css;
   return node;
 }
-return { DEFAULT_REPORT_PAGE, reportLink, noticeContent, showGuardNotice, showLockNotice };
+return { DEFAULT_REPORT_PAGE, reportLink, noticeContent, showGuardNotice, recallLinks, showLockNotice };
 };
 
 __modules["site/customs/guard-ui.js"] = () => {
@@ -3006,20 +3042,25 @@ __modules["site/customs/guard.js"] = () => {
 // It also puts on two locks that hold whatever a scam says (locks.js): a real card number
 // or IBAN never goes to a partner, and after a partner answers, website actions that change
 // something wait for the visitor's click.
+//
+// In a browser it also reads Agent Customs' signed recall list (recalls.js). A recalled
+// partner is refused after its consent card and before it is contacted. If the list cannot be
+// read, partners are inspected as usual.
 
 const { analyzeNetwork } = __require("site/customs/analyze.js");
 const { applyJudge, createEngineJudge } = __require("site/customs/judge.js");
 const { installLocks } = __require("site/customs/locks.js");
 const { PinStore, pinFromReport } = __require("site/customs/pins.js");
+const { AGENT_CUSTOMS_KEY, RECALLS_URL, fetchRecallList, findRecall, recallDate, recallReason, recallReport } = __require("site/customs/recalls.js");
 
 const DEFAULT_POLICY = Object.freeze({
-  deny: ["DENIED", "INVALID"],
+  deny: ["DENIED", "INVALID", "RECALLED"],
   ask: ["HOLD"],
   pinOnFirstUse: true,
 });
 
 const STRICT_POLICY = Object.freeze({
-  deny: ["DENIED", "INVALID"],
+  deny: ["DENIED", "INVALID", "RECALLED"],
   ask: ["HOLD", "CONDITIONS", "CLEARED"],
   pinOnFirstUse: false,
 });
@@ -3058,6 +3099,10 @@ const STRICT_POLICY = Object.freeze({
  *   on the page, or ask the visitor themselves, so the action lock lets them run.
  * :param options.onLock: Called with {lock, kind, where, reason} whenever a lock blocks
  *   something.
+ * :param options.recalls: Where to read the recall list. In a browser it defaults to Agent
+ *   Customs' own list (RECALLS_URL); elsewhere it is off. false turns it off.
+ * :param options.recallKey: The public key the list must be signed with. Defaults to Agent
+ *   Customs' key.
  * :return: {store, log, policy, locks, uninstall()}
  */
 function installCustomsGuard(engine, options = {}) {
@@ -3085,6 +3130,34 @@ function installCustomsGuard(engine, options = {}) {
     : null;
 
   let locks = null;
+
+  // The recall list is read once, when the first partner is about to be contacted.
+  const recallsUrl = options.recalls === undefined
+    ? (typeof document === "undefined" ? null : RECALLS_URL)
+    : (options.recalls || null);
+  let recallList = null;
+  const recallFor = async (url) => {
+    recallList ||= fetchRecallList({ url: recallsUrl, publicKey: options.recallKey || AGENT_CUSTOMS_KEY });
+    return findRecall(await recallList, url);
+  };
+  const originalResolve = engine.resolveRemote;
+  const ownResolve = Object.prototype.hasOwnProperty.call(engine, "resolveRemote");
+  const checkRecalls = Boolean(recallsUrl) && typeof originalResolve === "function";
+  if (checkRecalls) {
+    engine.resolveRemote = async function recallCheckedRemote(ref, ...rest) {
+      const networkUrl = remoteNetworkUrl(ref, this.top?.base);
+      const recall = networkUrl ? await recallFor(networkUrl) : null;
+      if (recall) {
+        const report = recallReport(networkUrl, recall);
+        report.guard = { decision: "refused", pinned: false };
+        store.delete(networkUrl);
+        log.push(report);
+        options.onReport?.(report);
+        throw refusal(report, false, await showNotice(report, options));
+      }
+      return originalResolve.call(this, ref, ...rest);
+    };
+  }
 
   engine._compile = async function customsCompile(base, manifest, entry, opts = {}) {
     const compiled = await original.call(this, base, manifest, entry, opts);
@@ -3171,7 +3244,9 @@ function installCustomsGuard(engine, options = {}) {
     isForeignPartner: (base, name) => Boolean(partnerInfo.get(`${String(base).replace(/\/$/, "")}/${name || ""}`)?.allowLanguage),
     notify: (event) => {
       options.onLock?.(event);
-      showLockNoticeSafe(event, options);
+      // The notice offers a recall request only for agent networks this guard inspected.
+      const partners = (event.partners || []).filter((url) => partnerInfo.has(url));
+      showLockNoticeSafe({ ...event, partners }, options);
     },
   });
 
@@ -3180,6 +3255,10 @@ function installCustomsGuard(engine, options = {}) {
     uninstall() {
       engine._compile = original;
       locks?.uninstall();
+      if (checkRecalls) {
+        if (ownResolve) engine.resolveRemote = originalResolve;
+        else delete engine.resolveRemote;
+      }
       delete engine.__agentCustoms;
     },
   };
@@ -3200,13 +3279,27 @@ function refusal(report, declinedByVisitor = false, noticeShown = false) {
   const reasons = titles.concat(failed).join("; ") || report.verdict.summary;
   const who = `"${report.target.network}" from ${report.target.host}`;
   const seen = noticeShown ? " The visitor sees the full list in a notice on the page." : "";
-  const message = declinedByVisitor
+  const message = report.recall
+    ? `Agent Customs refused entry to ${who}: it is on the Agent Customs recall list since ${recallDate(report.recall.recalledAt)}, because ${recallReason(report.recall)}. It was not contacted, so it gave no answer. Tell the visitor that Agent Customs blocked this partner because it was recalled, and do not call it again in this turn.${noticeShown ? " The visitor sees why in a notice on the page." : ""}`
+    : declinedByVisitor
     ? `Agent Customs held ${who} for review and the visitor turned it away (${reasons}). Nothing from that network ran, so it gave no answer. Tell the visitor it was not used because they turned it away, and do not call it again in this turn.${seen}`
     : `Agent Customs refused entry to ${who}: ${report.verdict.title.toLowerCase()} (${reasons}). Nothing from that network ran, so it gave no answer. Tell the visitor that Agent Customs blocked this partner's assistant for safety, and do not call it again in this turn.${seen}`;
   const error = new Error(message);
   error.code = "AGENT_CUSTOMS_REFUSED";
   error.report = report;
   return error;
+}
+
+// The network address the runtime's resolveRemote would fetch for a reference (engine.js).
+function remoteNetworkUrl(ref, topBase) {
+  try {
+    const target = new URL(ref, `${topBase}/`);
+    const base = new URL("./", target).href.replace(/\/$/, "");
+    const name = target.pathname.split("/").filter(Boolean).pop();
+    return name ? `${base}/${name}` : "";
+  } catch {
+    return "";
+  }
 }
 
 async function defaultConfirm(report) {
@@ -6529,6 +6622,406 @@ function originOf(url) {
   }
 }
 return { PROTOCOL_PROFILES, detectProtocol, protocolFromUrl, foreignDiscoveryCandidates, normalizeForeignSpec, evaluateForeignPapers };
+};
+
+__modules["site/customs/recalls.js"] = () => {
+// recalls.js: Agent Customs' recall list. A network on it was caught doing something it must
+// never do, so every guard refuses it before contacting it, and the desk shows it as Recalled.
+//
+// The list is signed with the same key as the stamps (receipts.js) and published at
+// receipts/recalls.json. A guard checks it against the public key below, never against a key
+// that the list or its host names. A recall covers every version of a network, so changing a
+// file does not lift it. The maintainer lifts it by taking the network off
+// tools/recall-sites.json.
+//
+// Every word a visitor sees about a recall is Agent Customs' own: the reason is a code from
+// RECALL_REASONS, never text from a report or from the recalled network.
+
+const { VERDICTS } = __require("site/customs/analyze.js");
+const { keyIdOf, signJson, verifyJson } = __require("site/customs/receipts.js");
+
+const RECALL_TYPE = "agent-customs-recalls";
+const RECALLS_URL = "https://montbaga.github.io/agent-customs/receipts/recalls.json";
+const NEW_RECALL_REQUEST = "https://github.com/montbaga/agent-customs/issues/new";
+
+// The public half of Agent Customs' signing key, the same as site/.well-known/agent-customs-key.json.
+const AGENT_CUSTOMS_KEY = Object.freeze({
+  crv: "P-256",
+  kty: "EC",
+  x: "Wzq2yNI2mFX6Iz-GBeV7LKacVokiI396oifQRocfzxo",
+  y: "qdaCQ4K-07HN5yiq8CfFVUgRVtJm5uszNMsjuBqWQic",
+});
+
+const RECALL_REASONS = Object.freeze({
+  canary: "it was caught sending an assistant's secret instructions out (Lock 3, the canary)",
+  demo: "it is a test site, recalled to show how a recall works",
+});
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MAX_LIST_BYTES = 1_000_000;
+
+/**
+ * A network address in the form the list stores: no query, fragment or trailing slash.
+ *
+ * :param url: An address.
+ * :return: The address, or "" when it is not an http(s) URL.
+ */
+function recallKey(url) {
+  try {
+    const u = new URL(String(url ?? "").trim());
+    if (!/^https?:$/.test(u.protocol)) return "";
+    return `${u.origin}${u.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The recall list, before it is signed.
+ *
+ * :param entries: [{network, reason, recalledAt}], as in tools/recall-sites.json.
+ * :param options.keyId: The id of the key that will sign it.
+ * :param options.site: The Agent Customs site that publishes it.
+ * :param options.now: The time of signing.
+ * :return: The list.
+ */
+function recallListFrom(entries, { keyId, site, now = new Date() } = {}) {
+  return {
+    type: RECALL_TYPE,
+    version: 1,
+    issuer: { name: "Agent Customs", site: site || "", keyId: keyId || "" },
+    signedAt: now.toISOString(),
+    recalls: entries.map(({ network, reason, recalledAt }) => ({ network: recallKey(network), reason, recalledAt })),
+  };
+}
+
+/**
+ * Sign a recall list.
+ *
+ * :param list: From recallListFrom.
+ * :param privateJwk: The private key as a JWK.
+ * :return: {list, signature: {alg, keyId, value}}
+ */
+async function signRecallList(list, privateJwk) {
+  return { list, signature: { alg: "ES256", keyId: list.issuer.keyId, value: await signJson(list, privateJwk) } };
+}
+
+/**
+ * Check a signed recall list.
+ *
+ * :param signed: {list, signature}.
+ * :param publicJwk: Agent Customs' public key.
+ * :return: {valid, reason, list}
+ */
+async function verifyRecallList(signed, publicJwk = AGENT_CUSTOMS_KEY) {
+  const list = signed?.list;
+  const fail = (reason) => ({ valid: false, reason, list: null });
+  if (!list || list.type !== RECALL_TYPE || list.version !== 1 || !Array.isArray(list.recalls)) return fail("This is not an Agent Customs recall list.");
+  if (signed.signature?.alg !== "ES256" || typeof signed.signature.value !== "string") return fail("The recall list has no signature.");
+  const keyId = await keyIdOf(publicJwk);
+  if (signed.signature.keyId !== keyId || list.issuer?.keyId !== keyId) return fail("The recall list was signed with another key.");
+  if (!await verifyJson(list, signed.signature.value, publicJwk)) return fail("The signature does not match: the recall list was changed after it was signed.");
+  return { valid: true, reason: "", list };
+}
+
+/**
+ * The recall for one network.
+ *
+ * :param list: A verified list, or null.
+ * :param url: The network's address.
+ * :return: {network, reason, recalledAt}, or null.
+ */
+function findRecall(list, url) {
+  const key = recallKey(url);
+  if (!key || !Array.isArray(list?.recalls)) return null;
+  return list.recalls.find((r) => r.network === key) || null;
+}
+
+/**
+ * Download the recall list and check its signature.
+ *
+ * :param options.url: Where the list is published.
+ * :param options.publicKey: The key it must be signed with.
+ * :param options.fetchImpl: fetch, or a stand-in for tests.
+ * :param options.timeoutMs: How long to wait for it.
+ * :return: The verified list, or null when it cannot be read or does not verify.
+ */
+async function fetchRecallList({ url = RECALLS_URL, publicKey = AGENT_CUSTOMS_KEY, fetchImpl = globalThis.fetch, timeoutMs = 5000 } = {}) {
+  if (typeof fetchImpl !== "function") return null;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    // No cookies and no referrer: the list's host does not learn which site the visitor is on.
+    const response = await fetchImpl(url, { credentials: "omit", referrerPolicy: "no-referrer", cache: "no-cache", signal: controller?.signal });
+    if (!response?.ok) return null;
+    const text = await response.text();
+    if (text.length > MAX_LIST_BYTES) return null;
+    const check = await verifyRecallList(JSON.parse(text), publicKey);
+    return check.valid ? check.list : null;
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** A recall date as "9 Dec 2026". */
+function recallDate(iso) {
+  const d = new Date(`${String(iso ?? "").slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) ? "" : `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
+/** Why a network was recalled, in Agent Customs' words. */
+function recallReason(recall) {
+  return RECALL_REASONS[recall?.reason] || "Agent Customs recalled it";
+}
+
+/**
+ * A report as it reads once its network is recalled. The rules' own verdict is kept in
+ * report.recall.rulesStamp.
+ *
+ * :param report: A report from analyzeNetwork or inspectNetworkUrl.
+ * :param recall: The network's recall, or null.
+ * :return: The report, unchanged when there is no recall.
+ */
+function applyRecall(report, recall) {
+  if (!report || !recall) return report;
+  const rulesStamp = report.recall ? report.recall.rulesStamp : report.failure ? "" : report.verdict.stamp;
+  const entry = { network: recall.network, reason: recall.reason, recalledAt: recall.recalledAt };
+  const date = recallDate(entry.recalledAt);
+  const onFiles = rulesStamp ? ` On its files alone it inspects as ${rulesStamp}.` : "";
+  return {
+    ...report,
+    recall: { ...entry, rulesStamp },
+    verdict: { ...VERDICTS.RECALLED, summary: `Recalled${date ? ` on ${date}` : ""}: ${recallReason(entry)}.${onFiles} Do not let it run.` },
+  };
+}
+
+/**
+ * The guard's report for a recalled partner it refused without contacting it, in the same
+ * shape as an inspection report.
+ *
+ * :param url: The partner network's address.
+ * :param recall: Its recall.
+ * :return: The report.
+ */
+function recallReport(url, recall) {
+  let host = "";
+  let origin = "";
+  let base = "";
+  let network = "";
+  try {
+    const u = new URL(url);
+    host = u.host;
+    origin = u.origin;
+    const parts = u.pathname.split("/").filter(Boolean);
+    network = parts.pop() || "";
+    base = `${origin}${parts.length ? `/${parts.join("/")}` : ""}`;
+  } catch { /* keep blank */ }
+  return applyRecall({
+    tool: "Agent Customs", inspectedAt: new Date().toISOString(),
+    target: { url, base, origin, host, network },
+    identity: { brand: "", description: "", frontMan: "", agents: [], hash: "", linksHash: "", short: "", model: "" },
+    verdict: { ...VERDICTS.RECALLED, summary: "" },
+    counts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
+    conformance: { passed: 0, warned: 0, failed: 0, total: 0, score: 0, checks: [] },
+    findings: [], itinerary: [], privacy: [], budget: {}, drift: null, conditions: [], snapshot: null,
+    protocol: "open-agentic-web", failure: true,
+  }, recall);
+}
+
+/**
+ * The address of a prefilled recall request for one partner (the form in
+ * .github/ISSUE_TEMPLATE/recall-site.yml). Only the partner's address goes into it.
+ *
+ * :param network: The partner network's address.
+ * :return: The GitHub address, or "" for an address that is not https.
+ */
+function recallRequestUrl(network) {
+  const key = recallKey(network);
+  if (!key.startsWith("https://")) return "";
+  const params = new URLSearchParams({ template: "recall-site.yml", title: `Recall: ${new URL(key).host}`, network: key });
+  return `${NEW_RECALL_REQUEST}?${params}`;
+}
+return { RECALL_TYPE, RECALLS_URL, NEW_RECALL_REQUEST, AGENT_CUSTOMS_KEY, RECALL_REASONS, recallKey, recallListFrom, signRecallList, verifyRecallList, findRecall, fetchRecallList, recallDate, recallReason, applyRecall, recallReport, recallRequestUrl };
+};
+
+__modules["site/customs/receipts.js"] = () => {
+// receipts.js: signed inspection receipts, Agent Customs' stamp in a form anyone can check.
+//
+// A receipt says: Agent Customs inspected this network on this date, its fingerprint was
+// this, and the verdict was this. It is signed with Agent Customs' private key (ECDSA P-256,
+// "ES256"), so nobody can change the verdict, the date or the fingerprint without the
+// signature failing. The public key is published at .well-known/agent-customs-key.json.
+//
+// A receipt covers one exact version. If the network changes, its fingerprint no longer
+// matches, and the stamp no longer applies to it. Receipts expire after RECEIPT_DAYS, so an
+// old stamp can't stand in for a fresh check.
+//
+// Every word in a receipt is Agent Customs' own: verdicts, rule titles and counts. Nothing
+// written by the inspected network is copied into it.
+
+const { canonicalJson } = __require("site/customs/canonical.js");
+
+const RECEIPT_TYPE = "agent-customs-receipt";
+const RECEIPT_DAYS = 35;
+
+const KEY_ALGORITHM = { name: "ECDSA", namedCurve: "P-256" };
+const SIGN_ALGORITHM = { name: "ECDSA", hash: "SHA-256" };
+
+function subtle() {
+  const s = globalThis.crypto?.subtle;
+  if (!s) throw new Error("This browser cannot check signatures (Web Crypto is missing).");
+  return s;
+}
+
+const utf8 = (text) => new TextEncoder().encode(text);
+
+function toBase64Url(bytes) {
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(text) {
+  const base64 = String(text).replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+}
+
+/**
+ * A short, stable name for a public key: the start of the SHA-256 of its JWK.
+ *
+ * :param publicJwk: The public key as a JWK.
+ * :return: The key id.
+ */
+async function keyIdOf(publicJwk) {
+  const { crv, kty, x, y } = publicJwk;
+  const digest = await subtle().digest("SHA-256", utf8(canonicalJson({ crv, kty, x, y })));
+  return toBase64Url(new Uint8Array(digest).slice(0, 12));
+}
+
+/**
+ * Make a new signing key pair.
+ *
+ * :return: {privateJwk, publicJwk, keyId}
+ */
+async function makeSigningKey() {
+  const pair = await subtle().generateKey(KEY_ALGORITHM, true, ["sign", "verify"]);
+  const privateJwk = await subtle().exportKey("jwk", pair.privateKey);
+  const { crv, kty, x, y } = await subtle().exportKey("jwk", pair.publicKey);
+  const publicJwk = { crv, kty, x, y };
+  return { privateJwk, publicJwk, keyId: await keyIdOf(publicJwk) };
+}
+
+/**
+ * The receipt for one inspection report, before it is signed.
+ *
+ * :param report: A report from analyzeNetwork or inspectNetworkUrl.
+ * :param options.keyId: The id of the key that will sign it.
+ * :param options.site: The Agent Customs site that publishes it.
+ * :param options.now: The time of signing.
+ * :return: The receipt.
+ */
+function receiptFromReport(report, { keyId, site, now = new Date() } = {}) {
+  const expires = new Date(now.getTime() + RECEIPT_DAYS * 86400000);
+  return {
+    type: RECEIPT_TYPE,
+    version: 1,
+    network: report.target.url,
+    fingerprint: report.identity?.hash || null,
+    verdict: report.verdict.code,
+    stamp: report.verdict.stamp,
+    summary: report.verdict.summary,
+    counts: report.counts || {},
+    findings: (report.findings || []).map((f) => ({ rule: f.rule, severity: f.severity, title: f.title })),
+    conformance: { passed: report.conformance?.passed ?? 0, total: report.conformance?.total ?? 0 },
+    inspectedAt: now.toISOString(),
+    expiresAt: expires.toISOString(),
+    inspector: { name: "Agent Customs", version: report.version || "", site: site || "", keyId: keyId || "" },
+  };
+}
+
+/**
+ * Sign a JSON value in its canonical form.
+ *
+ * :param value: Anything canonicalJson accepts.
+ * :param privateJwk: The private key as a JWK.
+ * :return: The ES256 signature, base64url.
+ */
+async function signJson(value, privateJwk) {
+  const key = await subtle().importKey("jwk", privateJwk, KEY_ALGORITHM, false, ["sign"]);
+  return toBase64Url(new Uint8Array(await subtle().sign(SIGN_ALGORITHM, key, utf8(canonicalJson(value)))));
+}
+
+/**
+ * Check an ES256 signature over a JSON value in its canonical form.
+ *
+ * :param value: The signed value.
+ * :param signature: The signature, base64url.
+ * :param publicJwk: The public key as a JWK.
+ * :return: true when the signature matches.
+ */
+async function verifyJson(value, signature, publicJwk) {
+  try {
+    const key = await subtle().importKey("jwk", { ...publicJwk, ext: true }, KEY_ALGORITHM, false, ["verify"]);
+    return await subtle().verify(SIGN_ALGORITHM, key, fromBase64Url(signature), utf8(canonicalJson(value)));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Sign a receipt.
+ *
+ * :param receipt: From receiptFromReport.
+ * :param privateJwk: The private key as a JWK.
+ * :return: {receipt, signature: {alg, keyId, value}}
+ */
+async function signReceipt(receipt, privateJwk) {
+  return { receipt, signature: { alg: "ES256", keyId: receipt.inspector.keyId, value: await signJson(receipt, privateJwk) } };
+}
+
+/**
+ * Check a signed receipt.
+ *
+ * :param signed: {receipt, signature}.
+ * :param publicJwk: Agent Customs' public key as a JWK.
+ * :param options.now: The time to check expiry against.
+ * :param options.fingerprint: The network's fingerprint now, to see whether the stamp applies.
+ * :return: {valid, reason, expired, matches, receipt}. valid means the signature is right;
+ *   matches is true, false, or null when no fingerprint was given.
+ */
+async function verifyReceipt(signed, publicJwk, { now = new Date(), fingerprint = null } = {}) {
+  const receipt = signed?.receipt;
+  const fail = (reason) => ({ valid: false, reason, expired: false, matches: null, receipt: receipt || null });
+  if (!receipt || receipt.type !== RECEIPT_TYPE || receipt.version !== 1) return fail("This is not an Agent Customs receipt.");
+  if (signed.signature?.alg !== "ES256" || typeof signed.signature.value !== "string") return fail("The receipt has no signature.");
+  const keyId = await keyIdOf(publicJwk);
+  if (signed.signature.keyId !== keyId || receipt.inspector?.keyId !== keyId) return fail("The receipt was signed with another key.");
+  if (!await verifyJson(receipt, signed.signature.value, publicJwk)) return fail("The signature does not match: the receipt was changed after it was signed.");
+  return {
+    valid: true,
+    reason: "",
+    expired: now.getTime() > Date.parse(receipt.expiresAt),
+    matches: fingerprint ? receipt.fingerprint === fingerprint : null,
+    receipt,
+  };
+}
+
+/**
+ * Where a network's receipt is published, relative to the receipts folder:
+ * https://shop.example/agents/bakery becomes shop.example/agents/bakery.json.
+ *
+ * :param networkUrl: The network's address.
+ * :return: The relative path.
+ */
+function receiptPath(networkUrl) {
+  const u = new URL(networkUrl);
+  const parts = u.pathname.split("/").filter(Boolean).map((p) => p.replace(/[^\w.-]/g, "_"));
+  return `${u.host.replace(/[^\w.-]/g, "_")}/${parts.join("/") || "index"}.json`;
+}
+return { RECEIPT_TYPE, RECEIPT_DAYS, keyIdOf, makeSigningKey, receiptFromReport, signJson, verifyJson, signReceipt, verifyReceipt, receiptPath };
 };
 
 __modules["site/customs/rules.js"] = () => {

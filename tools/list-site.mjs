@@ -27,23 +27,25 @@ import { inspectWeb } from "./inspect-local.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SITES_FILE = path.join(ROOT, "tools", "receipt-sites.json");
+const RECALLS_FILE = path.join(ROOT, "tools", "recall-sites.json");
 const DESK = "https://montbaga.github.io/agent-customs/";
 const QUEUE_BRANCH = "listing/queue";
 const BOT_LOGIN = "github-actions[bot]";
-const BOT = ["-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com"];
-const MARKER = /<!-- list-site [0-9a-f]{12} [a-z0-9-]+ -->/;
+export const BOT = ["-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com"];
 const run = promisify(execFile);
-const hash = (text, length) => createHash("sha256").update(String(text ?? "")).digest("hex").slice(0, length);
+export const hash = (text, length) => createHash("sha256").update(String(text ?? "")).digest("hex").slice(0, length);
 
 /**
- * The "Network address" answer of a request made with the form.
+ * One answer of a request made with an issue form: the first line under its heading.
  *
  * :param body: The issue text.
+ * :param label: The field's label, as the form shows it.
  * :return: The answer as typed (at most 500 characters), or "".
  */
-export function requestedAddress(body) {
+export function formAnswer(body, label) {
   const lines = String(body ?? "").slice(0, 20000).split(/\r?\n/);
-  const start = lines.findIndex((line) => /^#{1,6}\s*Network address\s*$/i.test(line.trim()));
+  const heading = new RegExp(`^#{1,6}\\s*${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i");
+  const start = lines.findIndex((line) => heading.test(line.trim()));
   if (start < 0) return "";
   for (const line of lines.slice(start + 1)) {
     const text = line.trim();
@@ -53,19 +55,25 @@ export function requestedAddress(body) {
   return "";
 }
 
+/** The "Network address" answer of a listing request. */
+export function requestedAddress(body) {
+  return formAnswer(body, "Network address");
+}
+
 /** True when the form's permission box is ticked. */
 export function permissionGiven(body) {
   return /^\s*-\s*\[[xX]\]\s*I run this site/m.test(String(body ?? ""));
 }
 
 /**
- * The checks that need no network: the address, the permission box and the list.
+ * The checks that need no network: the address, the permission box and the lists.
  *
  * :param body: The issue text.
  * :param listed: The addresses already in tools/receipt-sites.json.
+ * :param recalled: The addresses in tools/recall-sites.json.
  * :return: {ok: true, network} or {ok: false, reason}, with listed: true when it is on the list.
  */
-export function checkRequest(body, listed) {
+export function checkRequest(body, listed, recalled = []) {
   const typed = requestedAddress(body);
   if (!typed) return { ok: false, reason: "The request has no network address." };
   if (typed.toLowerCase().startsWith(DEMO_SAMPLES)) return { ok: false, reason: "Agent Customs' own samples are demonstrations, so they are not listed." };
@@ -74,6 +82,7 @@ export function checkRequest(body, listed) {
     return { ok: false, reason: "The address is not a plain public https address. It should look like https://your-site.com/your_assistant, with no IP address, port, user name or unusual characters." };
   }
   if (!permissionGiven(body)) return { ok: false, network, reason: "The permission box is not ticked. Tick it if you run this site or have its owner's permission." };
+  if (recalled.includes(network)) return { ok: false, network, reason: "This address is on the Agent Customs recall list, so it is not listed." };
   if (listed.includes(network)) return { ok: false, listed: true, network, reason: "This address is already on the list, so it gets a signed stamp already." };
   return { ok: true, network };
 }
@@ -84,12 +93,13 @@ export function checkRequest(body, listed) {
  *
  * :param requests: [{number, body}].
  * :param listed: The addresses already on the list.
+ * :param recalled: The recalled addresses.
  * :return: [{number, body, ok, network, reason}].
  */
-export function screenRequests(requests, listed) {
+export function screenRequests(requests, listed, recalled = []) {
   const firstAsk = new Map();
   return [...requests].sort((a, b) => a.number - b.number).map(({ number, body }) => {
-    const checked = checkRequest(body, listed);
+    const checked = checkRequest(body, listed, recalled);
     if (checked.ok && firstAsk.has(checked.network)) {
       return { number, body, ok: false, network: checked.network, reason: `This address is already asked for in #${firstAsk.get(checked.network)}.` };
     }
@@ -144,16 +154,18 @@ export function queueBody(included) {
  *
  * :param body: The issue text.
  * :param outcome: Lowercase letters, digits and hyphens.
+ * :param robot: The robot's name: list-site or recall-site.
  */
-export function replyMarker(body, outcome) {
-  return `<!-- list-site ${hash(body, 12)} ${outcome} -->`;
+export function replyMarker(body, outcome, robot = "list-site") {
+  return `<!-- ${robot} ${hash(body, 12)} ${outcome} -->`;
 }
 
 /** The marker in the robot's latest reply among a request's comments, or "". */
-export function latestMarker(comments) {
+export function latestMarker(comments, robot = "list-site") {
+  const marker = new RegExp(`<!-- ${robot} [0-9a-f]{12} [a-z0-9-]+ -->`);
   for (const comment of [...comments].reverse()) {
     if (comment?.user?.login !== BOT_LOGIN) continue;
-    const found = String(comment.body ?? "").match(MARKER);
+    const found = String(comment.body ?? "").match(marker);
     if (found) return found[0];
   }
   return "";
@@ -177,8 +189,8 @@ const option = (name) => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;
 };
-const git = async (...a) => (await run("git", a, { cwd: ROOT })).stdout.trim();
-const gh = async (...a) => (await run("gh", a, { cwd: ROOT, maxBuffer: 16 * 1024 * 1024 })).stdout.trim();
+export const git = async (...a) => (await run("git", a, { cwd: ROOT })).stdout.trim();
+export const gh = async (...a) => (await run("gh", a, { cwd: ROOT, maxBuffer: 16 * 1024 * 1024 })).stdout.trim();
 const clip = (text, max = 200) => {
   const flat = String(text || "").replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
@@ -213,15 +225,15 @@ async function inspectRequest(request) {
   return { ...request, stamp: verdict.stamp, fingerprint: report.identity?.short || "" };
 }
 
-/** Push the queue branch only when its list differs from what is already there. */
-async function pushQueue() {
+/** Push a queue branch only when its files differ from what is already there. */
+export async function pushQueue(branch = QUEUE_BRANCH) {
   let current = "";
   try {
-    await git("fetch", "--quiet", "origin", QUEUE_BRANCH);
+    await git("fetch", "--quiet", "origin", branch);
     current = await git("rev-parse", "FETCH_HEAD^{tree}");
   } catch { /* no queue branch yet */ }
   if (current && current === await git("rev-parse", "HEAD^{tree}")) return;
-  await git("push", "--force", "origin", QUEUE_BRANCH);
+  await git("push", "--force", "origin", branch);
 }
 
 async function main() {
@@ -230,9 +242,10 @@ async function main() {
   if (!dryRun && !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error("GITHUB_REPOSITORY is missing.");
 
   const listText = await readFile(SITES_FILE, "utf8");
+  const recalled = JSON.parse(await readFile(RECALLS_FILE, "utf8")).recalls.map((r) => r.network);
   const requests = dryRun ? await dryRunRequests() : await openRequests(repo);
   const screened = [];
-  for (const request of screenRequests(requests, JSON.parse(listText).networks || [])) {
+  for (const request of screenRequests(requests, JSON.parse(listText).networks || [], recalled)) {
     screened.push(request.ok ? await inspectRequest(request) : request);
   }
   const included = screened.filter((r) => r.ok);
@@ -254,7 +267,7 @@ async function main() {
     await writeFile(SITES_FILE, next);
     await git("add", "tools/receipt-sites.json");
     await git(...BOT, "commit", "-m", queueTitle(included));
-    await pushQueue();
+    await pushQueue(QUEUE_BRANCH);
     if (queue) {
       await gh("pr", "edit", String(queue.number), "--title", queueTitle(included), "--body", queueBody(included));
     } else {

@@ -94,6 +94,35 @@ export function receiptFromReport(report, { keyId, site, now = new Date() } = {}
 }
 
 /**
+ * Sign a JSON value in its canonical form.
+ *
+ * :param value: Anything canonicalJson accepts.
+ * :param privateJwk: The private key as a JWK.
+ * :return: The ES256 signature, base64url.
+ */
+export async function signJson(value, privateJwk) {
+  const key = await subtle().importKey("jwk", privateJwk, KEY_ALGORITHM, false, ["sign"]);
+  return toBase64Url(new Uint8Array(await subtle().sign(SIGN_ALGORITHM, key, utf8(canonicalJson(value)))));
+}
+
+/**
+ * Check an ES256 signature over a JSON value in its canonical form.
+ *
+ * :param value: The signed value.
+ * :param signature: The signature, base64url.
+ * :param publicJwk: The public key as a JWK.
+ * :return: true when the signature matches.
+ */
+export async function verifyJson(value, signature, publicJwk) {
+  try {
+    const key = await subtle().importKey("jwk", { ...publicJwk, ext: true }, KEY_ALGORITHM, false, ["verify"]);
+    return await subtle().verify(SIGN_ALGORITHM, key, fromBase64Url(signature), utf8(canonicalJson(value)));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Sign a receipt.
  *
  * :param receipt: From receiptFromReport.
@@ -101,9 +130,7 @@ export function receiptFromReport(report, { keyId, site, now = new Date() } = {}
  * :return: {receipt, signature: {alg, keyId, value}}
  */
 export async function signReceipt(receipt, privateJwk) {
-  const key = await subtle().importKey("jwk", privateJwk, KEY_ALGORITHM, false, ["sign"]);
-  const signature = await subtle().sign(SIGN_ALGORITHM, key, utf8(canonicalJson(receipt)));
-  return { receipt, signature: { alg: "ES256", keyId: receipt.inspector.keyId, value: toBase64Url(new Uint8Array(signature)) } };
+  return { receipt, signature: { alg: "ES256", keyId: receipt.inspector.keyId, value: await signJson(receipt, privateJwk) } };
 }
 
 /**
@@ -123,14 +150,7 @@ export async function verifyReceipt(signed, publicJwk, { now = new Date(), finge
   if (signed.signature?.alg !== "ES256" || typeof signed.signature.value !== "string") return fail("The receipt has no signature.");
   const keyId = await keyIdOf(publicJwk);
   if (signed.signature.keyId !== keyId || receipt.inspector?.keyId !== keyId) return fail("The receipt was signed with another key.");
-  let ok = false;
-  try {
-    const key = await subtle().importKey("jwk", { ...publicJwk, ext: true }, KEY_ALGORITHM, false, ["verify"]);
-    ok = await subtle().verify(SIGN_ALGORITHM, key, fromBase64Url(signed.signature.value), utf8(canonicalJson(receipt)));
-  } catch {
-    ok = false;
-  }
-  if (!ok) return fail("The signature does not match: the receipt was changed after it was signed.");
+  if (!await verifyJson(receipt, signed.signature.value, publicJwk)) return fail("The signature does not match: the receipt was changed after it was signed.");
   return {
     valid: true,
     reason: "",
