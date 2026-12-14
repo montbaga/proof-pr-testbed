@@ -5,6 +5,7 @@ import { repoRoot, resolveBase, changeSet, commonDir, dirtyFiles, isTestFile, sh
 import { runShell } from './run.mjs';
 import { openWorktrees } from './worktrees.mjs';
 import { hashText, codeSpan, fence } from './blocks.mjs';
+import { suggestTests } from './suggest.mjs';
 
 // When the old code fails only because a file, function or tool is missing, it is weaker proof:
 // it shows the old code lacked something, not that it gave a wrong result.
@@ -113,6 +114,16 @@ export function prove(cwd, opts = {}) {
   }
   const timeoutMs = Math.max(1, Number(opts.timeout ?? 600)) * 1000;
 
+  // "auto": run only the tests linked to this change, not the whole suite.
+  const auto = opts.test === 'auto';
+  if (auto) {
+    const s = suggestTests(root, ch);
+    if (!s.tests.length || !s.command) {
+      throw new Error('No test is linked to this change, so no test was run. ("test": "auto" runs only the tests linked to the change.)');
+    }
+    opts = { ...opts, test: s.command };
+  }
+
   // The PR's own test files are copied into the old code, so the new tests run against the old code.
   const bring = [...new Set((opts.bring ?? []).map((p) => p.replace(/\\/g, '/').replace(/^\.\//, '')))];
   if (!opts.noBringTests) {
@@ -148,7 +159,7 @@ export function prove(cwd, opts = {}) {
   }
 
   const id = newId();
-  const facts = [`- Test command: ${codeSpan(opts.test)}`];
+  const facts = [`- Test command: ${codeSpan(opts.test)}${auto ? ' (picked by proof-pr: only the tests linked to this change)' : ''}`];
   if (opts.setup) facts.push(`- Setup command (run on both): ${codeSpan(opts.setup)}`);
   if (bring.length) facts.push(`- Test files from this PR, copied into the old code: ${bring.map(codeSpan).join(', ')}`);
   if (wt.linked.length) facts.push(`- Linked from the project folder (the same for both): ${wt.linked.map(codeSpan).join(', ')}`);

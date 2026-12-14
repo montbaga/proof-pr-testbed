@@ -61,6 +61,7 @@ export function aiSettings(root, env = process.env) {
     key,
     keyHeader: cfg.keyHeader ?? null,
     maxTokens: Number(cfg.maxTokens ?? 16000),
+    retryWaitMs: cfg.retryWaitMs === undefined ? undefined : Number(cfg.retryWaitMs),
   };
 }
 
@@ -100,15 +101,41 @@ async function failure(res, settings) {
     hint = ' This Otari key belongs to the other region (EU keys start with otk_v1_eu_).';
   } else if (res.status === 404 && settings.model) {
     hint = ` Check that the model "${settings.model}" exists at ${settings.serviceName}, or remove the model setting so proof-pr picks one.`;
+  } else if (TRY_AGAIN.has(res.status)) {
+    hint = ' This usually means a short outage at the service, or a change too big for this model. proof-pr already tried again, also with a smaller part of the change. A model with a bigger context may help: set "ai": { "model": "..." }.';
   }
-  return new Error(`The AI service (${settings.serviceName}) said ${res.status}: ${msg}.${hint}`);
+  const err = new Error(`The AI service (${settings.serviceName}) said ${res.status}: ${msg}.${hint}`);
+  err.status = res.status;
+  err.tooBig = res.status === 413 || (res.status === 400 && /context|too long|too many tokens|maximum.*tokens|token limit/i.test(msg)) || TRY_AGAIN.has(res.status);
+  return err;
+}
+
+// Answers worth one more try after a short wait.
+const TRY_AGAIN = new Set([429, 500, 502, 503, 504, 529]);
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+/** Send a request, trying again after a short wait when the service has a passing problem. */
+async function send(fetchImpl, url, init, { tries = 3, waitMs = 3000 } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    let res;
+    try {
+      res = await fetchImpl(url, init);
+    } catch (e) {
+      if (attempt >= tries || e.name === 'TimeoutError') throw e;
+      await sleep(waitMs * attempt);
+      continue;
+    }
+    if (!TRY_AGAIN.has(res.status) || attempt >= tries) return res;
+    const after = Number(res.headers?.get?.('retry-after'));
+    await sleep(Math.min(30000, Number.isFinite(after) && after > 0 ? after * 1000 : waitMs * attempt));
+  }
 }
 
 /** When no model is set: ask the service which models it has, and pick a fast, low-cost one. */
 export async function resolveModel(settings, fetchImpl = globalThis.fetch) {
   if (settings.model) return settings.model;
   if (settings.provider === 'anthropic') return 'claude-opus-5-5';
-  const res = await fetchImpl(endpoint(settings.url, '/models'), { headers: headersFor(settings), signal: AbortSignal.timeout(60000) });
+  const res = await send(fetchImpl, endpoint(settings.url, '/models'), { headers: headersFor(settings), signal: AbortSignal.timeout(60000) }, { waitMs: settings.retryWaitMs ?? 3000 });
   if (!res.ok) throw await failure(res, settings);
   const json = await res.json();
   const ids = (json.data ?? json.models ?? []).map((m) => (typeof m === 'string' ? m : m.id ?? m.name)).filter(Boolean);
@@ -122,7 +149,7 @@ export async function complete(settings, { system, user }, fetchImpl = globalThi
   const signal = AbortSignal.timeout(5 * 60 * 1000);
   if (settings.provider === 'anthropic') {
     const path = /\/v1$/.test(settings.url) ? '/messages' : '/v1/messages';
-    const res = await fetchImpl(endpoint(settings.url, path), {
+    const res = await send(fetchImpl, endpoint(settings.url, path), {
       method: 'POST',
       signal,
       headers: headersFor(settings),
@@ -132,7 +159,7 @@ export async function complete(settings, { system, user }, fetchImpl = globalThi
         system,
         messages: [{ role: 'user', content: user }],
       }),
-    });
+    }, { waitMs: settings.retryWaitMs ?? 3000 });
     if (!res.ok) throw await failure(res, settings);
     const json = await res.json();
     if (json.stop_reason === 'refusal') throw new Error('The AI model declined to write this note.');
@@ -144,7 +171,7 @@ export async function complete(settings, { system, user }, fetchImpl = globalThi
     return text;
   }
 
-  const res = await fetchImpl(endpoint(settings.url, '/chat/completions'), {
+  const res = await send(fetchImpl, endpoint(settings.url, '/chat/completions'), {
     method: 'POST',
     signal,
     headers: headersFor(settings),
@@ -155,7 +182,7 @@ export async function complete(settings, { system, user }, fetchImpl = globalThi
         { role: 'user', content: user },
       ],
     }),
-  });
+  }, { waitMs: settings.retryWaitMs ?? 3000 });
   if (!res.ok) throw await failure(res, settings);
   const json = await res.json();
   const content = json.choices?.[0]?.message?.content;
