@@ -66,7 +66,7 @@ export function gitlabClient(api, { project }) {
   const shape = (mr) => {
     if (!mr) return null;
     urls.set(mr.iid, mr.web_url);
-    return { number: mr.iid, headSha: mr.sha, url: mr.web_url };
+    return { number: mr.iid, headSha: mr.sha, url: mr.web_url, draft: Boolean(mr.draft ?? mr.work_in_progress) };
   };
   return {
     kind: 'gitlab',
@@ -101,8 +101,7 @@ export function gitlabClient(api, { project }) {
     async updateComment(number, id, body) {
       await api('PUT', `${p}/merge_requests/${number}/notes/${id}`, { body });
       return { url: `${await mrUrl(number)}#note_${id}` };
-    },
-    /** GitLab keeps uploaded pictures with the project; notes can show them by their /uploads/ link. */
+    },    /** GitLab keeps uploaded pictures with the project; notes can show them by their /uploads/ link. */
     async uploadPictures(files) {
       const out = {};
       for (const f of files) {

@@ -7,10 +7,10 @@ import { checkNote, formatCheck } from './lib/check.mjs';
 import { postNote } from './lib/post.mjs';
 import { shots } from './lib/shots.mjs';
 import { setupCi } from './lib/setup.mjs';
-import { refresh } from './lib/refresh.mjs';
+import { refresh, showNoteIsFresh, postNoteIntoChecks } from './lib/refresh.mjs';
 import { gate } from './lib/gate.mjs';
 import { writeNote } from './lib/note.mjs';
-import { ciDefaults } from './lib/scm.mjs';
+import { ciDefaults, pipelineWarning } from './lib/scm.mjs';
 
 const HELP = `proof-pr: a pull request note with real proof (GitHub, GitLab, Azure DevOps; any AI model)
 
@@ -27,29 +27,39 @@ Run these inside your project folder:
         [--serve "<command>" --port <n>] [--setup "<command>"] [--link <folder>]... [--no-crop] [--json]
         Photographs the page in the old code and in the new code, and marks what changed.
 
-  note  [--base <branch>] [--test "<command>"] [--no-shots] [--reuse-only]
+  note  [--base <branch>] [--test "<command>"] [--no-shots] [--reuse-only] [--auto]
         Writes the whole note with your AI model. Any key works: put it in PROOF_PR_AI_KEY.
+        --auto (pipelines): only if the checks step decided this run needs a note.
+
+  models
+        Lists the models your AI key can use, and shows the fast pick and the best pick.
         The tool makes the proof, screenshots and risk facts; the AI only explains them.
 
   check [note.md] [--base <branch>] [--json]
         Checks the note: real names only, no secrets, proof, picture and risk blocks unedited.
 
-  post  [note.md] [--pr <number>] [--base <branch>] [--yes] [--open] [--if-note]
+  post  [note.md] [--pr <number>] [--base <branch>] [--yes] [--open] [--if-note] [--into-checks]
         Without --yes: shows a preview and posts nothing (--open shows it in your browser, with pictures).
         With --yes: uploads pictures, then posts one comment on the pull request or merge request.
+        --into-checks (pipelines): puts the note into the proof-pr checks comment, so there is one comment.
 
-  setup-ci [--platform github|gitlab|azure] [--test "<command>"] [--ai-service <name>]
-        [--ai-model <name>] [--ai-url <address>] [--ai-provider anthropic|openai] [--force]
+  setup-ci [--platform github|gitlab|azure] [--test "<command>"] [--ai-quality fast|best]
+        [--ai-model <name>] [--ai-service <name>] [--ai-url <address>] [--ai-provider anthropic|openai]
+        [--variable-group <name>] [--force]
         Puts proof-pr into the project for the whole team: the skill, settings, and the pipeline.
+        --variable-group (Azure DevOps): the AI key comes from that variable group in Pipelines, Library.
         Writes files only; you commit them.
 
 Used by the pipeline:
-  refresh [--pr <number>] [--base <branch>] [--no-post]   checks again and updates one automatic comment
+  refresh [--pr <number>] [--base <branch>] [--no-post] [--note auto|request|skip]
+                                                          checks again and updates one automatic comment;
+                                                          decides whether "note --auto" writes a note
   gate                                                    GitHub: who may start a run from a comment
 `;
 
 const BOOLEAN = new Set([
   'json', 'yes', 'keep', 'no-bring-tests', 'help', 'phone', 'no-crop', 'force', 'no-post', 'open', 'no-shots', 'reuse-only', 'if-note',
+  'auto', 'into-checks',
 ]);
 const REPEAT = new Set(['bring', 'link', 'page']);
 
@@ -134,7 +144,62 @@ async function main() {
     return r.errors.length ? 1 : 0;
   }
 
+  if (cmd === 'models') {
+    const { aiSettings, listModels } = await import('./lib/llm.mjs');
+    const { pickModel } = await import('./lib/ai-services.mjs');
+    const { repoRoot } = await import('./lib/git.mjs');
+    let root = cwd;
+    try {
+      root = repoRoot(cwd);
+    } catch {}
+    const s = aiSettings(root);
+    if (!s) {
+      console.log('No AI key found. Put a key from any AI service in PROOF_PR_AI_KEY first.');
+      return 1;
+    }
+    const ids = await listModels(s);
+    const fast = pickModel(ids, 'fast');
+    const best = pickModel(ids, 'best');
+    const L = [`AI service: ${s.serviceName}`, '', `Models this key can use (${ids.length}):`];
+    for (const id of [...ids].sort().slice(0, 80)) {
+      const plain = id.replace(/^models\//, '');
+      const marks = [plain === fast ? 'fast pick' : '', plain === best ? 'best pick' : ''].filter(Boolean).join(', ');
+      L.push(`  ${id}${marks ? `   <- ${marks}` : ''}`);
+    }
+    if (ids.length > 80) L.push(`  ...and ${ids.length - 80} more`);
+    const now = s.modelFrom === 'user' ? `${s.model} (you chose it)` : s.quality === 'best' ? `${best} (the strongest, "quality": "best")` : `${s.model ?? fast} (fast and low-cost, the default)`;
+    L.push('', `Used now: ${now}`, '', 'To choose, in .proof-pr.json:');
+    L.push('  fast and low-cost (the default):  nothing to do');
+    L.push('  the strongest:                    "ai": { "quality": "best" }');
+    L.push('  one from the list, or your own:   "ai": { "model": "NAME" }   (your own server: also "url")');
+    console.log(L.join('\n'));
+    return 0;
+  }
+
   if (cmd === 'note' || cmd === 'ai-note') {
+    if (args.auto) {
+      // In a pipeline: write only if the checks step (which can read the pull request) said this run needs a note.
+      const { existsSync, rmSync } = await import('node:fs');
+      const { readPlan } = await import('./lib/plan.mjs');
+      const { aiSettings } = await import('./lib/llm.mjs');
+      const { defaultNotePath } = await import('./lib/scm.mjs');
+      const { repoRoot, git } = await import('./lib/git.mjs');
+      const root = repoRoot(cwd);
+      const plan = readPlan(root);
+      const head = git(root, ['rev-parse', 'HEAD']).trim();
+      let why = null;
+      if (!plan) why = 'the checks step did not decide (run "refresh" first)';
+      else if (plan.commit !== head) why = 'the decision was made for another commit';
+      else if (!plan.write) why = plan.why;
+      else if (!aiSettings(root)) why = 'there is no AI key (PROOF_PR_AI_KEY)';
+      if (why) {
+        // A note left over from an earlier run on this computer must never be posted for this one.
+        if (existsSync(defaultNotePath(root))) rmSync(defaultNotePath(root), { force: true });
+        console.log(`No AI note this time: ${why}.`);
+        return 0;
+      }
+      console.log(`Writing the AI note: ${plan.why}.`);
+    }
     const r = await writeNote(cwd, {
       base: args.base,
       test: args.test,
@@ -161,6 +226,20 @@ async function main() {
         console.log('No note to post.');
         return 0;
       }
+    }
+    if (args.intoChecks && args.yes) {
+      const m = await postNoteIntoChecks({ cwd, file, pr: args.pr, base: args.base });
+      if (m.status === 'blocked') {
+        if (m.check.errors.length) console.log(formatCheck(m.check), '\n');
+        console.log(`Not posted. ${m.reason}`);
+        return 1;
+      }
+      if (m.status === 'merged') {
+        console.log(`Put the AI note into the proof-pr comment on ${m.label} ${m.sign}${m.pr}:`);
+        console.log(m.url);
+        return 0;
+      }
+      console.log(`${m.reason} Posting the note as its own comment instead.`);
     }
     const r = await postNote({ cwd, file, pr: args.pr, yes: args.yes, base: args.base });
     if (r.status === 'blocked') {
@@ -196,6 +275,14 @@ async function main() {
     }
     console.log(`${r.action === 'created' ? 'Posted a new comment' : 'Updated the existing proof-pr comment'} on ${r.label} ${r.sign}${r.pr}:`);
     console.log(r.url);
+    if (args.ifNote) {
+      // In a pipeline, the checks comment was posted earlier in this run and still says a note is coming.
+      try {
+        if (await showNoteIsFresh({ cwd, pr: r.pr })) console.log('The checks comment now says the note is for this commit.');
+      } catch (e) {
+        console.log(`Could not update the checks comment (${e.message}).`);
+      }
+    }
     return 0;
   }
 
@@ -204,10 +291,12 @@ async function main() {
       test: args.test,
       force: args.force,
       platform: args.platform,
+      aiQuality: args.aiQuality,
       aiService: args.aiService,
       aiProvider: args.aiProvider,
       aiModel: args.aiModel,
       aiUrl: args.aiUrl,
+      variableGroup: args.variableGroup,
     });
     const name = { github: 'GitHub', gitlab: 'GitLab', azure: 'Azure DevOps' }[r.kind];
     const L = [`Set up for ${name}. Wrote these files (nothing was committed or pushed):`];
@@ -221,9 +310,14 @@ async function main() {
   }
 
   if (cmd === 'refresh') {
-    const r = await refresh({ cwd, pr: args.pr, base: args.base, post: !args.noPost });
+    const note = args.note ?? 'auto';
+    if (!['auto', 'request', 'skip'].includes(note)) throw new Error('--note must be auto, request or skip.');
+    const r = await refresh({ cwd, pr: args.pr, base: args.base, post: !args.noPost, note });
+    if (r.plan) console.log(`AI note in this run: ${r.plan.write ? 'yes' : 'no'} (${r.plan.why}).`);
     if (r.url) console.log(`${r.status === 'created' ? 'Posted' : 'Updated'} the automatic comment: ${r.url}`);
     else if (r.reason) console.log(r.reason);
+    // The step stays green so proof-pr never blocks a merge, but a failed post shows as a warning on the run.
+    if (r.postFailed) console.log(pipelineWarning(r.reason));
     if (r.body && (args.noPost || r.status === 'summary-only')) console.log(`\n${r.body}`);
     return r.status === 'blocked' ? 1 : 0;
   }

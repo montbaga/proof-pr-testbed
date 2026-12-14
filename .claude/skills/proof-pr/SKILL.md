@@ -25,6 +25,8 @@ The tool is `scripts/proof-pr.mjs` in this skill's base directory (shown above a
 
 You (the coding agent) can write the note yourself with the steps below. If the user wants the note written by a particular AI model instead (OpenAI, Gemini, Mistral, a company model, a local model), or wants no agent at all, run `note`: it makes the proof, screenshots and risk facts itself, asks their model only for the explanation, and checks the result. Any key works in `PROOF_PR_AI_KEY`: proof-pr recognizes most services from the key's first letters (Claude, Otari, Gemini `AQ.`/`AIza`, OpenAI, OpenRouter, Groq and more). For a key it cannot recognize, set one word in `.proof-pr.json`, such as `"ai": { "service": "mistral" }`, or `"url"` and `"model"` for any other OpenAI-style service. Never ask the user to paste a key into the chat. Then continue at step 6 (check) and 7 (preview).
 
+Which model: users never need to know model names. With no setting, proof-pr uses a fast, low-cost model. `"ai": { "quality": "best" }` makes it pick the strongest model the key can use. `"ai": { "model": "NAME" }` uses exactly the model they name (their own model too; with `"url"` for their own server), and proof-pr never replaces a model the user named. `models` lists the models their key can use, with the fast pick and the best pick marked.
+
 ## Steps
 
 1. **Get the facts.** Run `info`. Add `--base <branch>` if the PR goes into a branch other than the main one. Read every line, and deal with what it shows:
@@ -69,14 +71,16 @@ You (the coding agent) can write the note yourself with the steps below. If the 
 
 9. **Set it up for the whole team (offer once per project).** If the project has no `.claude/skills/proof-pr/` folder, ask: "Want proof-pr in this project for the whole team, with checks on every push?" Only if yes:
    - If screenshots were useful, first add a `"shots"` list to `.proof-pr.json`, for example `[{ "page": "index.html", "root": "site", "phone": true }]`.
-   - Ask which AI model the team wants for notes (any model works). Run `setup-ci --test "<the test command you used>"`, adding `--ai-provider`, `--ai-model` and `--ai-url` if they want something other than Claude. It finds out whether the project is on GitHub, GitLab or Azure DevOps.
+   - Ask in plain words which AI notes the team wants: "fast and low-cost" (the default), "the best quality" (`--ai-quality best`), or "our own model" (`--ai-model NAME`, plus `--ai-url ADDRESS` for their own server). If they do not know, keep the default and say they can change it later with one line. Then run `setup-ci --test auto` with that choice. It finds out whether the project is on GitHub, GitLab or Azure DevOps.
    - Show the user the files it wrote and the "Next" steps it printed. Nothing is committed. Commit and push only if the user asks.
    - Explain in plain words:
-     - Every push to a pull request runs the checks (tests, screenshots, risk) and updates one comment. Free, no AI.
+     - Every push to a pull request runs the checks (tests, screenshots, risk) and updates one comment. Free, no AI. The AI note goes into that same comment, above the checks, so there is one comment, not two.
      - Everyone who opens the project in their coding agent gets `/proof-pr` too.
-     - To get a note written by the AI model: on GitHub, comment `/proof-pr` on the pull request (`/proof-pr refresh` for the checks only); on GitLab, click Run on the `proof-pr-note` job; on Azure DevOps, click Queue on the `proof-pr-note` check.
+     - With an AI key, the AI writes a note by itself once per pull request, when it is ready for review (never on drafts, never for forks). Teams can change this in `.proof-pr.json`: `"ai": { "auto": "once" }` (the default), `"every-push"`, or `"off"` (only on request).
+     - To get a new note written by the AI model: on GitHub, comment `/proof-pr` on the pull request (`/proof-pr refresh` for the checks only); on GitLab, click Run on the `proof-pr-note` job; on Azure DevOps, click Queue on the `proof-pr-note` check.
      - The AI note is optional: it only works when the project has a `PROOF_PR_AI_KEY` secret, and each note costs a little.
      - GitLab needs a `PROOF_PR_GITLAB_TOKEN` variable; Azure DevOps needs the build validation policies and the "Contribute to pull requests" permission from the "Next" steps.
+     - Azure DevOps teams that keep secrets in a variable group (Pipelines, Library): run `setup-ci --variable-group NAME`. Both pipelines name the group, and the group must allow both.
 
 If posting fails because there is no login, tell the user which one to set up. GitHub: GH_TOKEN, GITHUB_TOKEN, the `gh` tool, or git's saved login. GitLab: PROOF_PR_GITLAB_TOKEN or git's saved login. Azure DevOps: PROOF_PR_AZURE_TOKEN (a personal access token) or git's saved login. Never ask them to paste a token into the chat.
 

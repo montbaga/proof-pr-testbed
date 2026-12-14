@@ -8,6 +8,7 @@ import { runShell } from './run.mjs';
 import { comparePng, cropRows, pngSize } from './png.mjs';
 import { hashText, codeSpan } from './blocks.mjs';
 import { saveRecord, newId } from './prove.mjs';
+import { detect } from './scm.mjs';
 
 export const SHOT_LINK = /proof-pr-shot:\/\/([0-9a-f]{12})\/([\w.-]+\.png)/g;
 export const shotsDir = (root, id) => join(commonDir(root), 'proof-pr', 'shots', id);
@@ -47,6 +48,15 @@ export async function shots(cwd, opts = {}) {
   const baseRef = resolveBase(root, opts.base);
   const ch = changeSet(root, baseRef);
   if (ch.baseSha === ch.headSha) throw new Error(`Nothing to compare: this branch has nothing that ${shownBase(baseRef)} does not have.`);
+
+  // Azure DevOps shows comments in a narrow column, where two pictures side by side become small.
+  // There they go one under the other, each as wide as the comment. "layout": "side" or "stacked" chooses.
+  let stacked = opts.layout === 'stacked';
+  if (!opts.layout) {
+    try {
+      stacked = detect(root, opts.env ?? process.env)?.kind === 'azure';
+    } catch {}
+  }
 
   const views = [['desktop', { ...VIEWS.desktop, width: Number(opts.width ?? 1280) }]];
   if (opts.phone) views.push(['phone', VIEWS.phone]);
@@ -132,13 +142,16 @@ export async function shots(cwd, opts = {}) {
       const beforeCell = cell(before, 'before');
       const afterCell = cell(after, 'after');
       const wasCut = top > 0 || bottom + 1 < fullHeight;
+      const beforeLabel = `Before: ${baseLabel(baseRef, ch.baseSha, codeSpan)}`;
+      const afterLabel = `After: this PR at ${codeSpan(short(ch.headSha))}`;
+      const pictures = stacked
+        ? [beforeLabel, '', beforeCell, '', afterLabel, '', afterCell]
+        : [`| ${beforeLabel} | ${afterLabel} |`, '|---|---|', `| ${beforeCell} | ${afterCell} |`];
       const lines = [
         `**Page ${codeSpan(page)}, ${view.width} px wide${viewName === 'phone' ? ' (phone)' : ''}**` +
           `${opts.selector ? `, only ${codeSpan(opts.selector)}` : ''}${wasCut ? `, cut to ${top}–${bottom} px from the top` : ''}`,
         '',
-        `| Before: ${baseLabel(baseRef, ch.baseSha, codeSpan)} | After: this PR at ${codeSpan(short(ch.headSha))} |`,
-        '|---|---|',
-        `| ${beforeCell} | ${afterCell} |`,
+        ...pictures,
         '',
         `**What changed:** ${describe(diff, before, after)}`,
       ];
