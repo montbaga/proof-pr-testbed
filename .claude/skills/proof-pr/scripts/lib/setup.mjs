@@ -259,7 +259,8 @@ export function setupCi(cwd, { test, force = false, platform, aiService, aiProvi
   if (test) cfg.test = test;
   if (!cfg.test) {
     const runner = detectRunner(root, listFiles(root, 'HEAD'));
-    if (runner?.whole) cfg.test = runner.whole;
+    // "auto": each pull request runs only the tests linked to its change, not the whole suite twice.
+    if (runner?.whole) cfg.test = 'auto';
     else warnings.push(`No test command found. Add "test" to ${CONFIG_FILE}, or the pipeline can only report risk.`);
   }
   if (node && !cfg.link) cfg.link = ['node_modules'];

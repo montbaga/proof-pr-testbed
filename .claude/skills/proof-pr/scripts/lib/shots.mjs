@@ -30,7 +30,8 @@ function describe(diff, before, after) {
   if (!diff) return 'Could not compare the two pictures.';
   if (diff.changed === 0) return 'No visible change.';
   const pct = diff.percent < 0.1 ? 'less than 0.1%' : `about ${diff.percent.toFixed(1)}%`;
-  let text = `${pct} of the picture changed, between ${diff.rows.top} px and ${diff.rows.bottom} px from the top of the page.`;
+  const areas = diff.boxes?.length ?? 0;
+  let text = `${areas} area${areas === 1 ? '' : 's'} changed (${pct} of the picture), between ${diff.rows.top} px and ${diff.rows.bottom} px from the top of the page.`;
   if (diff.sizeChanged) text += ` The page size changed too (${before.size.width}×${before.size.height} → ${after.size.width}×${after.size.height}).`;
   return text;
 }
@@ -137,7 +138,7 @@ export async function shots(cwd, opts = {}) {
       if (diff && diff.changed > 0) {
         lines.push(
           '',
-          '<details><summary>Show the difference (changed parts in pink)</summary>',
+          '<details><summary>Show where it changed (red boxes)</summary>',
           '',
           `![Difference](${save(`${base}-diff.png`, cut(diff.png))})`,
           '',
