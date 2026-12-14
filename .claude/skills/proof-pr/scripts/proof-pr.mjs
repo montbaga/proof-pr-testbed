@@ -1,0 +1,245 @@
+#!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { gatherInfo, formatInfo } from './lib/info.mjs';
+import { prove } from './lib/prove.mjs';
+import { checkNote, formatCheck } from './lib/check.mjs';
+import { postNote } from './lib/post.mjs';
+import { shots } from './lib/shots.mjs';
+import { setupCi } from './lib/setup.mjs';
+import { refresh } from './lib/refresh.mjs';
+import { gate } from './lib/gate.mjs';
+import { writeNote } from './lib/note.mjs';
+import { ciDefaults } from './lib/scm.mjs';
+
+const HELP = `proof-pr: a pull request note with real proof (GitHub, GitLab, Azure DevOps; any AI model)
+
+Run these inside your project folder:
+
+  info  [--base <branch>] [--json]
+        Facts about the change: files, suggested tests, risk block, warnings, where to write the note.
+
+  prove --test "<command>" [--base <branch>] [--bring <file>]... [--no-bring-tests]
+        [--link <folder>]... [--setup "<command>"] [--timeout <seconds>] [--keep] [--json]
+        Runs the test on the old code and on the new code. Prints a proof block.
+
+  shots --page <file or path>... [--root <folder>] [--phone] [--width <px>] [--selector "<css>"]
+        [--serve "<command>" --port <n>] [--setup "<command>"] [--link <folder>]... [--no-crop] [--json]
+        Photographs the page in the old code and in the new code, and marks what changed.
+
+  note  [--base <branch>] [--test "<command>"] [--no-shots] [--reuse-only]
+        Writes the whole note with your AI model. Any key works: put it in PROOF_PR_AI_KEY.
+        The tool makes the proof, screenshots and risk facts; the AI only explains them.
+
+  check [note.md] [--base <branch>] [--json]
+        Checks the note: real names only, no secrets, proof, picture and risk blocks unedited.
+
+  post  [note.md] [--pr <number>] [--base <branch>] [--yes] [--open] [--if-note]
+        Without --yes: shows a preview and posts nothing (--open shows it in your browser, with pictures).
+        With --yes: uploads pictures, then posts one comment on the pull request or merge request.
+
+  setup-ci [--platform github|gitlab|azure] [--test "<command>"] [--ai-service <name>]
+        [--ai-model <name>] [--ai-url <address>] [--ai-provider anthropic|openai] [--force]
+        Puts proof-pr into the project for the whole team: the skill, settings, and the pipeline.
+        Writes files only; you commit them.
+
+Used by the pipeline:
+  refresh [--pr <number>] [--base <branch>] [--no-post]   checks again and updates one automatic comment
+  gate                                                    GitHub: who may start a run from a comment
+`;
+
+const BOOLEAN = new Set([
+  'json', 'yes', 'keep', 'no-bring-tests', 'help', 'phone', 'no-crop', 'force', 'no-post', 'open', 'no-shots', 'reuse-only', 'if-note',
+]);
+const REPEAT = new Set(['bring', 'link', 'page']);
+
+function parseArgs(argv) {
+  const out = { _: [], bring: [], link: [], page: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) {
+      out._.push(a);
+      continue;
+    }
+    const [name, inline] = a.slice(2).split(/=(.*)/s);
+    const key = name.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    if (BOOLEAN.has(name)) {
+      out[key] = true;
+      continue;
+    }
+    const value = inline ?? argv[++i];
+    if (value === undefined) throw new Error(`--${name} needs a value.`);
+    if (REPEAT.has(name)) out[key].push(value);
+    else out[key] = value;
+  }
+  return out;
+}
+
+function openInBrowser(file) {
+  const [cmd, args] =
+    process.platform === 'win32' ? ['cmd', ['/c', 'start', '', file]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [file]];
+  spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const [cmd, file] = args._;
+  const cwd = process.cwd();
+  if (!cmd || args.help) {
+    console.log(HELP);
+    return 0;
+  }
+  // In a GitLab merge request pipeline, the PR number and base branch come from the pipeline.
+  args.base ??= ciDefaults().base;
+
+  if (cmd === 'info') {
+    const i = gatherInfo(cwd, { base: args.base });
+    console.log(args.json ? JSON.stringify(i, null, 2) : formatInfo(i));
+    return 0;
+  }
+
+  if (cmd === 'prove') {
+    const p = prove(cwd, args);
+    if (args.json) {
+      console.log(JSON.stringify(p, null, 2));
+      return 0;
+    }
+    const L = [`Verdict: ${p.label}. ${p.meaning}`];
+    if (p.dirty.length) L.push('', `Note: ${p.dirty.length} file(s) are not committed. The proof only covers committed code.`);
+    for (const n of p.notes) L.push(`Note: ${n}`);
+    L.push('', 'Paste this block into the note exactly as it is:', '', p.block);
+    console.log(L.join('\n'));
+    return 0;
+  }
+
+  if (cmd === 'shots') {
+    const s = await shots(cwd, args);
+    if (args.json) {
+      console.log(JSON.stringify(s, null, 2));
+      return 0;
+    }
+    const L = [`Took ${s.files.length} picture(s). They are saved here (open them to look before posting):`];
+    for (const f of s.files) L.push(`  ${f}`);
+    for (const n of s.notes) L.push(`Note: ${n}`);
+    L.push('', 'Paste this block into the note exactly as it is:', '', s.block);
+    console.log(L.join('\n'));
+    return 0;
+  }
+
+  if (cmd === 'check') {
+    const { defaultNotePath } = await import('./lib/scm.mjs');
+    const { repoRoot } = await import('./lib/git.mjs');
+    const r = checkNote(cwd, readFileSync(file ?? defaultNotePath(repoRoot(cwd)), 'utf8'), { base: args.base });
+    console.log(args.json ? JSON.stringify(r, null, 2) : formatCheck(r));
+    return r.errors.length ? 1 : 0;
+  }
+
+  if (cmd === 'note' || cmd === 'ai-note') {
+    const r = await writeNote(cwd, {
+      base: args.base,
+      test: args.test,
+      noShots: args.noShots,
+      reuseOnly: args.reuseOnly,
+      log: (m) => console.log(m),
+    });
+    console.log(`\nWrote the note with ${r.model} at ${r.service}: ${r.notePath}`);
+    console.log(`Proof: ${r.proof ?? 'none'}. Screenshots: ${r.shots ? 'yes' : 'no'}.`);
+    if (r.errors.length) {
+      console.log(`\nThe note still has problems (it will not be posted until they are fixed):\n${r.errors.map((e) => `  - ${e}`).join('\n')}`);
+      return 1;
+    }
+    console.log('Check: OK. See it with "post --open", post it with "post --yes".');
+    return 0;
+  }
+
+  if (cmd === 'post') {
+    if (args.ifNote) {
+      const { existsSync } = await import('node:fs');
+      const { defaultNotePath } = await import('./lib/scm.mjs');
+      const { repoRoot } = await import('./lib/git.mjs');
+      if (!existsSync(file ?? defaultNotePath(repoRoot(cwd)))) {
+        console.log('No note to post.');
+        return 0;
+      }
+    }
+    const r = await postNote({ cwd, file, pr: args.pr, yes: args.yes, base: args.base });
+    if (r.status === 'blocked') {
+      if (r.check.errors.length) console.log(formatCheck(r.check), '\n');
+      console.log(`Not posted. ${r.reason}`);
+      return 1;
+    }
+    if (r.status === 'preview') {
+      const L = [
+        'PREVIEW: nothing was posted.',
+        '',
+        `Where: one comment on ${r.target} in ${r.repo}.`,
+        'If proof-pr posted a comment there before, that comment is updated instead of adding a new one.',
+        'The description is not changed.',
+      ];
+      if (r.pictures.length) {
+        L.push(
+          '',
+          r.kind === 'github'
+            ? `${r.pictures.length} picture(s) will be uploaded first, to the "${r.assetsBranch}" branch of ${r.repo}:`
+            : `${r.pictures.length} picture(s) will be uploaded first, to ${r.repo}:`,
+        );
+        for (const p of r.pictures) L.push(`  ${p}`);
+      }
+      if (r.check.warnings.length) L.push('', 'Warnings:', ...r.check.warnings.map((w) => `  - ${w}`));
+      for (const n of r.check.notes) L.push(n);
+      L.push('', '----- note starts -----', r.text.trim(), '----- note ends -----', '');
+      L.push('See it the way reviewers will, with the pictures:', `  ${r.page}`, '');
+      L.push('To post it, run the same command again with --yes.');
+      console.log(L.join('\n'));
+      if (args.open) openInBrowser(r.page);
+      return 0;
+    }
+    console.log(`${r.action === 'created' ? 'Posted a new comment' : 'Updated the existing proof-pr comment'} on ${r.label} ${r.sign}${r.pr}:`);
+    console.log(r.url);
+    return 0;
+  }
+
+  if (cmd === 'setup-ci' || cmd === 'setup-action') {
+    const r = setupCi(cwd, {
+      test: args.test,
+      force: args.force,
+      platform: args.platform,
+      aiService: args.aiService,
+      aiProvider: args.aiProvider,
+      aiModel: args.aiModel,
+      aiUrl: args.aiUrl,
+    });
+    const name = { github: 'GitHub', gitlab: 'GitLab', azure: 'Azure DevOps' }[r.kind];
+    const L = [`Set up for ${name}. Wrote these files (nothing was committed or pushed):`];
+    L.push(...r.written.map((w) => `  ${w}`));
+    L.push('', `Test command the pipeline will run: ${r.config.test ?? '(none yet)'}`);
+    for (const w of r.warnings) L.push(`Warning: ${w}`);
+    L.push('', 'Next:', ...r.next.map((n, i) => `  ${i + 1}. ${n}`));
+    console.log(L.join('\n'));
+    return 0;
+  }
+
+  if (cmd === 'refresh') {
+    const r = await refresh({ cwd, pr: args.pr, base: args.base, post: !args.noPost });
+    if (r.url) console.log(`${r.status === 'created' ? 'Posted' : 'Updated'} the automatic comment: ${r.url}`);
+    else if (r.reason) console.log(r.reason);
+    if (r.body && (args.noPost || r.status === 'summary-only')) console.log(`\n${r.body}`);
+    return r.status === 'blocked' ? 1 : 0;
+  }
+
+  if (cmd === 'gate') {
+    const r = await gate();
+    console.log(r.run === 'true' ? `Go: ${r.why}${r.ai === 'true' ? ', with the AI note' : ''}.` : `Skip: ${r.why}.`);
+    return 0;
+  }
+
+  throw new Error(`Unknown command "${cmd}". Run with --help to see the commands.`);
+}
+
+main().then(
+  (code) => process.exit(code),
+  (e) => {
+    console.error(`Error: ${e.message}`);
+    process.exit(2);
+  },
+);

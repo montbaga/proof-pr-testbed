@@ -1,0 +1,165 @@
+import { loadConfig } from './config.mjs';
+import { SERVICES, serviceById, serviceForKey, serviceForUrl, pickModel } from './ai-services.mjs';
+
+// Talks to any AI model, with no packages:
+// - "anthropic": Anthropic's Messages API (Claude).
+// - "openai": the OpenAI-style chat API that almost every other service speaks
+//   (OpenAI, Azure OpenAI, Gemini, Otari, OpenRouter, Groq, Mistral, DeepSeek, xAI, local models, company gateways).
+
+const SERVICE_IDS = SERVICES.map((s) => s.id).join(', ');
+
+/**
+ * Which AI to use. A key is sent only to the service it belongs to:
+ * 1. what .proof-pr.json "ai" or PROOF_PR_AI_* say (service, url, provider, model),
+ * 2. the name the key is saved under (MISTRAL_API_KEY goes to Mistral),
+ * 3. the key's own first letters (otk_ is Otari, sk-ant- is Claude, ...).
+ * Returns null when there is no key (the AI note is off). Model may be null: then it is picked later.
+ */
+export function aiSettings(root, env = process.env) {
+  const cfg = loadConfig(root).ai ?? {};
+  const named = serviceById(env.PROOF_PR_AI_SERVICE || cfg.service);
+  if ((env.PROOF_PR_AI_SERVICE || cfg.service) && !named) {
+    throw new Error(`Unknown AI service "${env.PROOF_PR_AI_SERVICE || cfg.service}". Known: ${SERVICE_IDS}. For any other, set "url" instead.`);
+  }
+  const url = env.PROOF_PR_AI_URL || cfg.url;
+  let provider = env.PROOF_PR_AI_PROVIDER || cfg.provider;
+  if (provider && provider !== 'anthropic' && provider !== 'openai') {
+    throw new Error(`Unknown AI provider "${provider}". Use "anthropic", or "openai" for any OpenAI-style API.`);
+  }
+
+  // The key, and the service its name tells.
+  let key = [env.PROOF_PR_AI_KEY, cfg.keyEnv && env[cfg.keyEnv]].find((k) => k?.trim())?.trim() ?? '';
+  let byName = null;
+  if (!key) {
+    for (const s of SERVICES) {
+      const n = s.env.find((e) => env[e]?.trim());
+      if (n && (!named || named === s)) {
+        key = env[n].trim();
+        byName = s;
+        break;
+      }
+    }
+  }
+
+  const service = named ?? (url ? serviceForUrl(url) : null) ?? byName ?? (!url && !provider ? serviceForKey(key) : null);
+  const keyless = cfg.keyless === true || Boolean(service?.keyless && !key);
+  if (!key && !keyless) return null;
+  if (!service && !url && !provider) {
+    throw new Error(
+      `proof-pr cannot tell which AI service this key belongs to, and it never tries a key on other services. ` +
+        `Say which in .proof-pr.json, for example "ai": { "service": "mistral" }. Known services: ${SERVICE_IDS}. ` +
+        'For any other OpenAI-style service, set "ai": { "url": "<its address>", "model": "<model>" }.',
+    );
+  }
+  provider = provider ?? service?.provider ?? 'openai';
+  return {
+    provider,
+    service: service?.id ?? null,
+    serviceName: service?.name ?? (url ? new URL(url).host : 'the AI service'),
+    url: (url || service?.url || 'https://api.openai.com/v1').replace(/\/+$/, ''),
+    model: env.PROOF_PR_AI_MODEL || cfg.model || service?.model || null,
+    key,
+    keyHeader: cfg.keyHeader ?? null,
+    maxTokens: Number(cfg.maxTokens ?? 16000),
+  };
+}
+
+function endpoint(url, path) {
+  const [base, query] = url.split('?');
+  const full = base.endsWith(path) ? base : `${base.replace(/\/+$/, '')}${path}`;
+  return query ? `${full}?${query}` : full;
+}
+
+function headersFor(settings) {
+  if (settings.provider === 'anthropic') {
+    return { 'x-api-key': settings.key, 'anthropic-version': '2026-10-21', 'content-type': 'application/json' };
+  }
+  const h = { 'content-type': 'application/json' };
+  if (settings.key) {
+    if (settings.keyHeader) h[settings.keyHeader] = settings.key;
+    else h.Authorization = `Bearer ${settings.key}`;
+  }
+  return h;
+}
+
+async function failure(res, settings) {
+  const text = await res.text();
+  let msg = text.slice(0, 300);
+  try {
+    const j = JSON.parse(text);
+    msg = j.error?.message ?? j.message ?? msg;
+  } catch {}
+  let hint = '';
+  if (res.status === 401 || res.status === 403) {
+    const owner = serviceForKey(settings.key);
+    hint =
+      owner && owner.id !== settings.service
+        ? ` Your key looks like a ${owner.name} key, but it was sent to ${settings.serviceName}. Remove the "ai" service, url and provider settings so proof-pr picks ${owner.name} by itself, or set "service": "${owner.id}".`
+        : ` ${settings.serviceName} did not accept the key. Check that it was copied fully, with no spaces or quote marks, and that it is still valid and has credit.`;
+  } else if (res.status === 421 && settings.service?.startsWith('otari')) {
+    hint = ' This Otari key belongs to the other region (EU keys start with otk_v1_eu_).';
+  } else if (res.status === 404 && settings.model) {
+    hint = ` Check that the model "${settings.model}" exists at ${settings.serviceName}, or remove the model setting so proof-pr picks one.`;
+  }
+  return new Error(`The AI service (${settings.serviceName}) said ${res.status}: ${msg}.${hint}`);
+}
+
+/** When no model is set: ask the service which models it has, and pick a fast, low-cost one. */
+export async function resolveModel(settings, fetchImpl = globalThis.fetch) {
+  if (settings.model) return settings.model;
+  if (settings.provider === 'anthropic') return 'claude-opus-5-5';
+  const res = await fetchImpl(endpoint(settings.url, '/models'), { headers: headersFor(settings), signal: AbortSignal.timeout(60000) });
+  if (!res.ok) throw await failure(res, settings);
+  const json = await res.json();
+  const ids = (json.data ?? json.models ?? []).map((m) => (typeof m === 'string' ? m : m.id ?? m.name)).filter(Boolean);
+  const model = pickModel(ids);
+  if (!model) throw new Error(`${settings.serviceName} lists no chat model proof-pr can use. Set "ai": { "model": "..." } in .proof-pr.json.`);
+  return model;
+}
+
+/** One question, one text answer. The key is only sent to the address in the settings. */
+export async function complete(settings, { system, user }, fetchImpl = globalThis.fetch) {
+  const signal = AbortSignal.timeout(5 * 60 * 1000);
+  if (settings.provider === 'anthropic') {
+    const path = /\/v1$/.test(settings.url) ? '/messages' : '/v1/messages';
+    const res = await fetchImpl(endpoint(settings.url, path), {
+      method: 'POST',
+      signal,
+      headers: headersFor(settings),
+      body: JSON.stringify({
+        model: settings.model,
+        max_tokens: settings.maxTokens,
+        system,
+        messages: [{ role: 'user', content: user }],
+      }),
+    });
+    if (!res.ok) throw await failure(res, settings);
+    const json = await res.json();
+    if (json.stop_reason === 'refusal') throw new Error('The AI model declined to write this note.');
+    const text = (json.content ?? [])
+      .filter((b) => b.type === 'text')
+      .map((b) => b.text)
+      .join('');
+    if (!text.trim()) throw new Error(`The AI model gave no text (stop reason: ${json.stop_reason}).`);
+    return text;
+  }
+
+  const res = await fetchImpl(endpoint(settings.url, '/chat/completions'), {
+    method: 'POST',
+    signal,
+    headers: headersFor(settings),
+    body: JSON.stringify({
+      model: settings.model,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+    }),
+  });
+  if (!res.ok) throw await failure(res, settings);
+  const json = await res.json();
+  const content = json.choices?.[0]?.message?.content;
+  const text = Array.isArray(content) ? content.map((p) => p.text ?? '').join('') : (content ?? '');
+  if (!text.trim()) throw new Error('The AI model gave no text.');
+  return text;
+}
