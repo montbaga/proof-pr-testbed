@@ -65,6 +65,25 @@ export function agentFactsFor(signed, report, { receiptUrl }) {
   };
 }
 
+/**
+ * A stamp's AgentFacts document once its network is recalled: the certification reads
+ * "Recalled" and ends on the recall date, and the audit trail is the signed recall list, so a
+ * registry that reads the file no longer sees the old stamp as valid.
+ *
+ * :param facts: The stamp's AgentFacts document, from agentFactsFor.
+ * :param recall: The network's recall, {network, reason, recalledAt}.
+ * :param options.listUrl: The public address of the signed recall list.
+ * :return: The document.
+ */
+export function recalledAgentFacts(facts, recall, { listUrl }) {
+  const at = `${recall.recalledAt}T00:00:00.000Z`;
+  return {
+    ...facts,
+    certification: { ...facts.certification, level: "Recalled", issuanceDate: at, expirationDate: at },
+    evaluations: { ...facts.evaluations, lastAudited: at, auditTrail: listUrl },
+  };
+}
+
 /** Where a stamp's AgentFacts document is kept, next to the stamp: "x/y.json" gives "x/y.agentfacts.json". */
 export function agentFactsPath(receiptPath) {
   return receiptPath.replace(/\.json$/, "") + ".agentfacts.json";

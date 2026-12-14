@@ -18,7 +18,7 @@
 
 <br>
 
-<img alt="Tests: 265 passing" src="https://img.shields.io/badge/tests-265_passing-ece4d3?labelColor=0c1d18">
+<img alt="Tests: 284 passing" src="https://img.shields.io/badge/tests-284_passing-ece4d3?labelColor=0c1d18">
 <img alt="Bench: 88.8% blocked, 0% false blocks" src="https://img.shields.io/badge/bench-88.8%25_blocked_%C2%B7_0%25_FP-c8f03c?labelColor=0c1d18">
 <img alt="Unseen real tools: 9.1% false alarms" src="https://img.shields.io/badge/unseen_real_tools-9.1%25_false_alarms-f0a35e?labelColor=0c1d18">
 <img alt="Model tokens: 0" src="https://img.shields.io/badge/model_tokens-0-ece4d3?labelColor=0c1d18">
@@ -178,7 +178,7 @@ On batch 4 this cut false alarms from 26 to 3, and probe8 went from 7 to 27 of 2
 ## 7 · Reproduce the numbers
 
 ```sh
-npm test                      # 265 tests, including every frozen set and batch above
+npm test                      # 284 tests, including every frozen set and batch above
 npm run bench -- --verbose    # the benchmark table in section 5.1
 npm run check                 # the desk network passes Cognizant's build check
 npm run check:practice        # so does the practice site

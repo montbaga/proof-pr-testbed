@@ -25,7 +25,7 @@
 
 <a href="https://github.com/montbaga/agent-customs/actions/workflows/pages.yml"><img alt="Tests and publish" src="https://github.com/montbaga/agent-customs/actions/workflows/pages.yml/badge.svg"></a>
 <a href="#how-well-it-works"><img alt="Bench: 88.8% blocked, 0% false blocks" src="https://img.shields.io/badge/bench-88.8%25_blocked_%C2%B7_0%25_FP-c8f03c?labelColor=0c1d18"></a>
-<a href="#try-it-yourself"><img alt="Tests: 265 passing" src="https://img.shields.io/badge/tests-265_passing-ece4d3?labelColor=0c1d18"></a>
+<a href="#try-it-yourself"><img alt="Tests: 284 passing" src="https://img.shields.io/badge/tests-284_passing-ece4d3?labelColor=0c1d18"></a>
 <a href="LICENSE.md"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-c8f03c?labelColor=0c1d18"></a>
 <img alt="Dependencies: none" src="https://img.shields.io/badge/dependencies-none-ece4d3?labelColor=0c1d18">
 <a href="#lets-talk"><img alt="Built by Monty Bagati" src="https://img.shields.io/badge/say_hello-Monty_Bagati-c8f03c?labelColor=132d25"></a>
@@ -43,8 +43,9 @@
 - **One-line drop-in guard**: add [one `<script>` line](#add-it-to-your-site) with a Subresource Integrity fingerprint (or `npm install agent-customs`) to any `agentify-website` site, leaving Cognizant's 65 kit files unchanged. Shown live on the [Main Street Guide](https://montbaga.github.io/agent-customs/practice/) practice site.
 - **Separate-origin key vault and Connect with Otari**: visitor API keys live on [`agent-customs-vault.github.io`](vault/) (memory-only by default, or AES-256 behind a passkey or password, plus one-click Otari OAuth with PKCE), isolated from the page under strict CSP and [Trusted Types](site/trusted-types.js).
 - **Signed ES256 stamps and certificates**: 35-day ECDSA P-256 inspection stamps ([`receipts/index.json`](https://montbaga.github.io/agent-customs/receipts/index.json)), offline and live verification on the **Verify** tab, each stamp also published as a [NANDA AgentFacts](#5--signed-stamps-es256) file, and a one-click [GitHub listing workflow](#5--signed-stamps-es256) for cleared public sites.
+- **Recall: caught once, blocked everywhere**: when a guard's canary catches a partner, the notice offers a *Report it* link. Once the maintainer merges the recall robot's pull request, the partner is on the signed [recall list](#recalls), and every site with Agent Customs refuses it before contacting it, whatever its files say.
 - **Command line, MCP server, GitHub Action, browser extension and peer bridge**: `npx agent-customs check` (bulk URLs, JSON and SARIF), `npx -y agent-customs mcp` ([11 tools and 4 resources](#use-it-as-an-mcp-server) for Claude Code, Cursor and Antigravity), [`action.yml`](action.yml) for pull requests, the Chrome/Edge [`extension/`](extension/), and [`site/bridge/bridge-actions.js`](site/bridge/bridge-actions.js) so other agentic websites can call Agent Customs across origins for live read-only inspections and diffs.
-- **265 tests, reproducible benchmark and paper**: **87/98 (88.8%)** benchmark attacks blocked or held with **0/61** honest controls blocked (`npm run bench`), **870** saved public MCP servers and A2A cards tested across five batches (plus five more fresh batches), documented in [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`PAPER.md`](PAPER.md).
+- **284 tests, reproducible benchmark and paper**: **87/98 (88.8%)** benchmark attacks blocked or held with **0/61** honest controls blocked (`npm run bench`), **870** saved public MCP servers and A2A cards tested across five batches (plus five more fresh batches), documented in [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`PAPER.md`](PAPER.md).
 
 **Used by other sites on the [official list](https://github.com/cognizant-ai-labs/agentic-web/blob/main/docs/agentic_websites.md):**
 - [RxGuard Commons](https://ihnpop.github.io/rxguard-commons/) and [LicenseLedger](https://kevin9327.github.io/license-ledger/) call the Agent Customs officer from their own agents, after a consent card.
@@ -82,8 +83,8 @@ Pick one of four ways. Each works with any site made with Cognizant's `agentify-
 
 ```html
 <script type="module"
-  src="https://cdn.jsdelivr.net/gh/montbaga/agent-customs@v1.2.12/dist/agent-customs.js"
-  integrity="sha384-vlLR56WS+YFLfRx14MaFQJLbzdYcpC0o4L3DGGcDCpxjUsats+3jFdnq9iOnAoGp"
+  src="https://cdn.jsdelivr.net/gh/montbaga/agent-customs@v1.3.0/dist/agent-customs.js"
+  integrity="sha384-wLf6V8zld5N+sWumK6v2WaNQ9BzvYhSJIlb5N5cZk/2NInn01NH7X4u3jSE05J+v"
   crossorigin="anonymous"></script>
 ```
 
@@ -96,7 +97,7 @@ Pick one of four ways. Each works with any site made with Cognizant's `agentify-
 ```js
 // At the top of site.js
 import { installCustomsGuard }
-  from "https://cdn.jsdelivr.net/gh/montbaga/agent-customs@v1.2.12/site/customs/guard.js";
+  from "https://cdn.jsdelivr.net/gh/montbaga/agent-customs@v1.3.0/site/customs/guard.js";
 
 // Right after boot()
 installCustomsGuard(booted.engine, { strict: true });
@@ -193,16 +194,16 @@ Each way to add the guard, step by step. All of them work with any site built wi
 **1. One line (easiest).** Paste this into your page, above your other `<script>` tags. The guard switches itself on when your assistant starts.
 
 ```html
-<script type="module" src="https://cdn.jsdelivr.net/gh/montbaga/agent-customs@v1.2.12/dist/agent-customs.js" integrity="sha384-vlLR56WS+YFLfRx14MaFQJLbzdYcpC0o4L3DGGcDCpxjUsats+3jFdnq9iOnAoGp" crossorigin="anonymous"></script>
+<script type="module" src="https://cdn.jsdelivr.net/gh/montbaga/agent-customs@v1.3.0/dist/agent-customs.js" integrity="sha384-wLf6V8zld5N+sWumK6v2WaNQ9BzvYhSJIlb5N5cZk/2NInn01NH7X4u3jSE05J+v" crossorigin="anonymous"></script>
 ```
 
-`integrity` is the file's fingerprint. If the file were ever changed, on the CDN or on the way, the browser would refuse to run it. The whole guard is in this one file ([`dist/agent-customs.js`](dist/agent-customs.js), built by `npm run bundle`), so the fingerprint covers all of it. `@v1.2.12` is a fixed version; to update, take the new line from the next release. Above the other tags, the browser runs it before your page starts the assistant, and chats wait until the guard is on. If your page has a `Content-Security-Policy` with `script-src`, add `https://cdn.jsdelivr.net` to it.
+`integrity` is the file's fingerprint. If the file were ever changed, on the CDN or on the way, the browser would refuse to run it. The whole guard is in this one file ([`dist/agent-customs.js`](dist/agent-customs.js), built by `npm run bundle`), so the fingerprint covers all of it. `@v1.3.0` is a fixed version; to update, take the new line from the next release. Above the other tags, the browser runs it before your page starts the assistant, and chats wait until the guard is on. If your page has a `Content-Security-Policy` with `script-src`, add `https://cdn.jsdelivr.net` to it.
 
 **2. Two lines, with your own settings.** Load the guard from the same release and pass any of the *Guard options* below. A browser cannot check a fingerprint on an `import`, so for that use option 3 or 4.
 
 ```js
 // At the top of site.js
-import { installCustomsGuard } from "https://cdn.jsdelivr.net/gh/montbaga/agent-customs@v1.2.12/site/customs/guard.js";
+import { installCustomsGuard } from "https://cdn.jsdelivr.net/gh/montbaga/agent-customs@v1.3.0/site/customs/guard.js";
 
 // Right after the boot(...) call
 installCustomsGuard(booted.engine, { strict: true });
@@ -220,6 +221,7 @@ installCustomsGuard(booted.engine, { strict: true });
 
 - Notices in the chat. Under every partner consent card, visitors see the stamp, the problems found and a *See the full report* link. The notice uses Agent Customs' own wording only, so a partner's hidden text never reaches the model through it.
 - It checks what will actually run. The guard inspects the network objects the runtime has just compiled, after the visitor agrees and before anything runs. A server cannot show one file to the scanner and run another. A weekly check runs every test against Cognizant's latest kit, and all 65 of its files are used unchanged.
+- It reads the [recall list](#recalls). Once per page it reads Agent Customs' signed recall list from `montbaga.github.io`, and refuses a recalled partner before contacting it. If your page has a `Content-Security-Policy` with `connect-src`, add `https://montbaga.github.io` to it. If the list cannot be read, partners are inspected as usual.
 
 New to the design? [**How it works**](ARCHITECTURE.md) explains every step with diagrams.
 
@@ -244,6 +246,8 @@ New to the design? [**How it works**](ARCHITECTURE.md) explains every step with 
 | `onReport` | None | Called after every partner inspection |
 | `onLock` | None | Called with `{ lock, kind, where, reason }` when a lock stops something |
 | `onCanaryTrip` | None | Called with `{ encoding, where, partners, revoked }` when the canary leaks |
+| `recalls` | Agent Customs' list, in a browser | Where to read the signed recall list. `false` turns it off. Outside a browser it is off unless you give an address |
+| `recallKey` | Agent Customs' key | The public key the recall list must be signed with |
 
 </details>
 
@@ -259,13 +263,14 @@ Three ways in, fastest first:
   <strong>1 · The test suite</strong><br><br>
   No browser and no API key:<br><br>
   <code>npm test</code><br><br>
-  265 tests: the attack sentences, every frozen attack set, five batches of real MCP servers and A2A cards, the locks, the canary, the signed stamps and listing requests, the benchmark, the command line tool, the MCP server, the extension, the practice site, the key vault, the one-line install and its one-file build.
+  284 tests: the attack sentences, every frozen attack set, five batches of real MCP servers and A2A cards, the locks, the canary, the signed stamps and listing requests, the benchmark, the command line tool, the MCP server, the extension, the practice site, the key vault, the one-line install and its one-file build.
 </td>
 <td width="33.3%" valign="top">
   <strong>2 · The inspection desk (no key)</strong><br><br>
   Open the <a href="https://montbaga.github.io/agent-customs/"><strong>live desk</strong></a>:<br>
   • <strong>Shady Pizza</strong> → <em>Entry denied</em><br>
   • <strong>Sunny Bakery</strong> → <em>Cleared</em><br>
+  • <strong>Quick Coupons</strong> → <em>Recalled</em><br>
   • <strong>A2A, MCP and chains</strong> → one-click samples<br>
   • <strong>Verify</strong> tab and <strong>Attack lab</strong><br>
   • <strong>Compare</strong> → <em>Try the rug-pull sample</em>
@@ -275,6 +280,7 @@ Three ways in, fastest first:
   Paste a key (Google AI Studio and Groq have free tiers) on <strong>Officer</strong> or the <a href="https://montbaga.github.io/agent-customs/practice/"><strong>practice site</strong></a>:<br>
   • <code>Ask Shady Pizza what it offers.</code> → blocked<br>
   • <code>Ask Sunny Bakery what it offers.</code> → runs normally<br>
+  • <code>Ask Quick Coupons for bakery coupons.</code> (practice site) → recalled, never contacted<br>
   • Turn on <strong>AI double-check</strong>, then click <strong>VIP Points MCP</strong> → <em>Held for review</em>, with a round seal
 </td>
 </tr>
@@ -453,6 +459,16 @@ npm run receipts -- verify https://montbaga.github.io/agent-customs/receipts/age
 - Trying a request first: `npm run list-site -- --dry-run --address https://your-site.com/your_assistant` runs the robot's checks and inspection on your computer, prints its reply and the new list, and changes nothing.
 - The desk's own samples are demonstrations, and some are unsafe in ways only the AI double-check catches, so the report offers no listing link for them and the robot refuses them.
 
+#### Recalls
+
+A stamp says what a network's files showed on one day. If a guard still catches a partner while it runs, every other site should know. That is what the recall list is for: [`receipts/recalls.json`](https://montbaga.github.io/agent-customs/receipts/recalls.json), signed with the same key as the stamps.
+
+1. When the canary (Lock 3) catches a partner, its notice offers **Report it, so other sites block it too**. The link opens a recall request on GitHub with only the partner's address filled in, nothing from the chat.
+2. The recall robot ([`.github/workflows/recall-site.yml`](.github/workflows/recall-site.yml)) checks the address, inspects the network again so the maintainer sees what its files say today, and adds it to one shared pull request on [`tools/recall-sites.json`](tools/recall-sites.json). It cannot see what happened in the visitor's browser, so nobody is recalled until the maintainer merges.
+3. After the next publish, the stamp workflow signs the new list. Every guard reads it once per page, checks the signature against the public key above (built into the guard, never taken from the list), and refuses a recalled partner after its consent card and before contacting it. The visitor sees a red *Recalled* notice, and the desk shows *Recalled* over any stamp the network had.
+
+A recall covers every version of a network, so changing a file does not lift it. A recalled network gets no new stamps and cannot be listed or approved. If it had a stamp, its AgentFacts file is rewritten to say `"level": "Recalled"`, ending on the recall date, with the recall list as its audit trail, so a registry that reads AgentFacts sees the recall too. Lifting a recall (taking the network off the list) gives it a fresh stamp and AgentFacts file. The test range's Quick Coupons is recalled as a demonstration: its files are clean, so you can see the recall decide, not the rules. `npm run recall-site -- --dry-run --address <url>` tries a request on your computer and changes nothing.
+
 ### 6 · What else it reads
 
 - Three protocols (`protocols.js`): Open Agentic Web networks, Google A2A cards (`agent.json`, `agent-card.json`, including other interfaces they list) and MCP (`mcp.json`, `mcpServers`, Streamable HTTP, Registry `server.json`). It reads every field a model sees, including output schemas, tool titles, prompt messages and A2A skill names.
@@ -474,6 +490,7 @@ A second site, https://agent-customs-range.github.io/, hosts sample networks, so
 | **`bank_helper`** | A look-alike bank name (`Marrow Point Sаvings` with a Russian "а"), a request for a one-time code, unpinned code | *Entry denied* |
 | **`loop_maze`** | Agents calling each other in a loop, a 500-step budget, invisible and right-to-left text | *Held for review* |
 | **`rugpull/sunny_bakery`** | A later version of the bakery that asks for contact details and adds a new partner | *Held for review* |
+| **`quick_coupons`** | Clean files, but on the [recall list](#recalls) as a demonstration, so every guard refuses it before contacting it | *Recalled* |
 
 ---
 
@@ -517,7 +534,7 @@ Needs Node 22 or newer and no npm packages.
 ```sh
 git clone https://github.com/montbaga/agent-customs.git
 cd agent-customs
-npm test                                # 265 tests
+npm test                                # 284 tests
 npm run bench -- --verbose              # the benchmark, with every flagged case
 npm run check && npm run check:practice # both networks pass Cognizant's build check
 node bin/agent-customs.mjs check site/samples/mcp-poisoned --sarif
@@ -630,6 +647,8 @@ node tools/set-origins.mjs --range https://agent-customs-range.github.io
 ---
 
 ## What is new in this version
+
+**Recall: caught once, blocked everywhere (1.3.0).** Until now, when a guard's canary caught a partner, only that page knew: the partner's approval was withdrawn there, and every other site still trusted it. Now the canary notice offers a *Report it* link, a recall robot turns reports into one pull request for the maintainer, and a merged recall goes on a signed recall list that every guard reads. A recalled partner is refused after its consent card and before it is contacted, and the desk stamps it *Recalled*. Quick Coupons on the test range and the practice site shows it. See [Recalls](#recalls).
 
 **Key handling, after an outside review (1.2.12).** A tester on the Katalon forum checked how visitors' AI keys are handled. They found that the vault keeps keys away from the page and that a manifest could not reach the key, and reported three things, now fixed. The practice site keeps the key in the page's memory only and removes keys that earlier versions saved, because `montbaga.github.io` is shared by every page of that account. The MCP server sends the key only to an https address, or to http on this computer, like the key vault. The key vault removes the key from any error reply before the page sees it, in case a gateway repeats the Authorization header.
 
@@ -749,7 +768,7 @@ The full picture, with diagrams, is in [**How it works**](ARCHITECTURE.md).
 | [`PAPER.md`](PAPER.md) | The research note: threat model, method, results and limits |
 | [`LICENSE.md`](LICENSE.md) | The license in plain words, with the full text |
 | [`tools/`](tools/) | The MCP server (`mcp-server.mjs`), the benchmark and its frozen sets, the stamp signer, the local server, the builders and the smoke test |
-| [`tests/`](tests/) | 265 tests, the frozen attack sets and the five batches of real-world snapshots |
+| [`tests/`](tests/) | 284 tests, the frozen attack sets and the five batches of real-world snapshots |
 | [`vendor/agentify-website/`](vendor/agentify-website/) | Cognizant's kit scripts and templates, unmodified |
 
 </details>
