@@ -62,7 +62,7 @@ export async function refresh({ cwd, pr, base, api, env = process.env, post = tr
       verdict = p.verdict;
       sections.push(['Proof', p.block]);
     } catch (e) {
-      sections.push(['Proof', `Could not run the proof: ${e.message}`]);
+      sections.push(['Proof', /^No test is linked/.test(e.message) ? e.message : `Could not run the proof: ${e.message}`]);
     }
   } else {
     const hint = info.tests?.whole ? ` for example \`"test": "${info.tests.whole}"\`` : '';

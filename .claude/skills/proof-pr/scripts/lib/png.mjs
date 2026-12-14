@@ -126,8 +126,93 @@ export function cropRows(buf, top, bottom) {
 export const pngSize = (buf) => ({ width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) });
 
 /**
- * Compare two pictures. Changed pixels are pink in the difference picture;
- * everything else is the new picture, faded, so you can see where the change is.
+ * Group changed pixels into boxes: changes close together (a word, a line, a button) become one box.
+ * Works on a grid of small cells, so it stays fast on tall pages.
+ */
+export function changeBoxes(mask, width, height, { cell = 8, gap = 2, pad = 6, max = 30 } = {}) {
+  const cw = Math.ceil(width / cell);
+  const chh = Math.ceil(height / cell);
+  const hit = new Uint8Array(cw * chh);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    const cy = ((y / cell) | 0) * cw;
+    for (let x = 0; x < width; x++) if (mask[row + x]) hit[cy + ((x / cell) | 0)] = 1;
+  }
+  for (let g = gap; ; g *= 2) {
+    const seen = new Uint8Array(cw * chh);
+    const boxes = [];
+    for (let start = 0; start < hit.length; start++) {
+      if (!hit[start] || seen[start]) continue;
+      // Every changed cell within g cells of another belongs to the same box.
+      const stack = [start];
+      seen[start] = 1;
+      let x0 = cw;
+      let y0 = chh;
+      let x1 = -1;
+      let y1 = -1;
+      while (stack.length) {
+        const c = stack.pop();
+        const cx = c % cw;
+        const cy = (c / cw) | 0;
+        if (cx < x0) x0 = cx;
+        if (cx > x1) x1 = cx;
+        if (cy < y0) y0 = cy;
+        if (cy > y1) y1 = cy;
+        for (let dy = -g; dy <= g; dy++) {
+          const ny = cy + dy;
+          if (ny < 0 || ny >= chh) continue;
+          for (let dx = -g; dx <= g; dx++) {
+            const nx = cx + dx;
+            if (nx < 0 || nx >= cw) continue;
+            const n = ny * cw + nx;
+            if (hit[n] && !seen[n]) {
+              seen[n] = 1;
+              stack.push(n);
+            }
+          }
+        }
+      }
+      boxes.push({
+        x: Math.max(0, x0 * cell - pad),
+        y: Math.max(0, y0 * cell - pad),
+        right: Math.min(width - 1, (x1 + 1) * cell - 1 + pad),
+        bottom: Math.min(height - 1, (y1 + 1) * cell - 1 + pad),
+      });
+    }
+    if (boxes.length <= max || g > Math.max(cw, chh)) return boxes;
+  }
+}
+
+/** Draw a box outline: 3 pixels of bright red with a thin white edge, readable on dark and light pages. */
+function drawBox(data, width, height, box) {
+  const paint = (x, y, r, g, b) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return;
+    const o = (y * width + x) * 4;
+    data[o] = r;
+    data[o + 1] = g;
+    data[o + 2] = b;
+    data[o + 3] = 255;
+  };
+  for (let t = 0; t < 4; t++) {
+    const [r, g, b] = t === 3 ? [255, 255, 255] : [235, 28, 64];
+    const x0 = box.x - t;
+    const y0 = box.y - t;
+    const x1 = box.right + t;
+    const y1 = box.bottom + t;
+    for (let x = x0; x <= x1; x++) {
+      paint(x, y0, r, g, b);
+      paint(x, y1, r, g, b);
+    }
+    for (let y = y0; y <= y1; y++) {
+      paint(x0, y, r, g, b);
+      paint(x1, y, r, g, b);
+    }
+  }
+}
+
+/**
+ * Compare two pictures. The difference picture is the new picture in full colour,
+ * with red boxes around every area that changed.
  */
 export function comparePng(beforeBuf, afterBuf, { threshold = 32 } = {}) {
   const a = decodePng(beforeBuf);
@@ -135,6 +220,7 @@ export function comparePng(beforeBuf, afterBuf, { threshold = 32 } = {}) {
   const width = Math.max(a.width, b.width);
   const height = Math.max(a.height, b.height);
   const out = new Uint8Array(width * height * 4);
+  const mask = new Uint8Array(width * height);
   let changed = 0;
   let top = height;
   let bottom = -1;
@@ -156,27 +242,31 @@ export function comparePng(beforeBuf, afterBuf, { threshold = 32 } = {}) {
       }
       if (diff) {
         changed++;
+        mask[y * width + x] = 1;
         if (y < top) top = y;
         if (y > bottom) bottom = y;
-        out[o] = 255;
-        out[o + 1] = 0;
-        out[o + 2] = 128;
+      }
+      if (inB) {
+        out[o] = b.data[ib];
+        out[o + 1] = b.data[ib + 1];
+        out[o + 2] = b.data[ib + 2];
       } else {
-        const lum = 0.299 * b.data[ib] + 0.587 * b.data[ib + 1] + 0.114 * b.data[ib + 2];
-        const v = Math.round(255 - (255 - lum) * 0.25);
-        out[o] = v;
-        out[o + 1] = v;
-        out[o + 2] = v;
+        out[o] = 128;
+        out[o + 1] = 128;
+        out[o + 2] = 128;
       }
       out[o + 3] = 255;
     }
   }
+  const boxes = changed ? changeBoxes(mask, width, height) : [];
+  for (const box of boxes) drawBox(out, width, height, box);
   return {
     width,
     height,
     changed,
     percent: (changed / (width * height)) * 100,
     rows: bottom >= 0 ? { top, bottom } : null,
+    boxes,
     sizeChanged: a.width !== b.width || a.height !== b.height,
     png: encodePng({ width, height, data: out }),
   };

@@ -212,7 +212,8 @@ async function main() {
     const name = { github: 'GitHub', gitlab: 'GitLab', azure: 'Azure DevOps' }[r.kind];
     const L = [`Set up for ${name}. Wrote these files (nothing was committed or pushed):`];
     L.push(...r.written.map((w) => `  ${w}`));
-    L.push('', `Test command the pipeline will run: ${r.config.test ?? '(none yet)'}`);
+    const testText = r.config.test === 'auto' ? 'auto (only the tests linked to each change)' : (r.config.test ?? '(none yet)');
+    L.push('', `Test command the pipeline will run: ${testText}`);
     for (const w of r.warnings) L.push(`Warning: ${w}`);
     L.push('', 'Next:', ...r.next.map((n, i) => `  ${i + 1}. ${n}`));
     console.log(L.join('\n'));
