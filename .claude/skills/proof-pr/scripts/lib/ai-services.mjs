@@ -74,13 +74,33 @@ export function serviceForUrl(url) {
 export const AI_KEY_NAMES = ['PROOF_PR_AI_KEY', ...new Set(SERVICES.flatMap((s) => s.env))];
 
 const NOT_CHAT = /embed|whisper|tts|speech|transcri|audio|realtime|dall-e|image|imagen|veo|video|moderation|rerank|guard|aqa|search|davinci|babbage|instruct|computer-use|ocr/i;
-const FAST = /flash|mini|small|haiku|lite|instant|turbo|chat|fast|nano/i;
-const UNSTABLE = /preview|exp|beta|alpha|test/i;
+// Whole words only: "gemini" must not count as "mini".
+const words = (list) => new RegExp(`(?:^|[^a-z])(?:${list})(?![a-z])`, 'i');
+const FAST = words('flash|mini|small|haiku|lite|instant|turbo|chat|fast|nano');
+const UNSTABLE = words('preview|exp|experimental|beta|alpha|test');
+// Words that model makers use for their strongest and their smallest models.
+const STRONGEST = words('fable|mythos');
+const STRONG = words('opus|ultra|pro|large|max|405b');
+const GOOD = words('sonnet|plus|medium|70b|72b|120b|235b');
+const SMALL = words('mini|nano|flash|lite|small|haiku|instant|tiny|[1-9]b|1[0-9]b');
 
-/** From a service's model list, a fast, low-cost chat model. */
-export function pickModel(ids) {
+/** The version in a model name, for "newer first": gemini-3.8-pro is newer than gemini-2.5-pro. */
+const version = (id) => {
+  const m = /(\d+(?:[.-]\d+)?)/.exec(id.replace(/\d{6,}/g, ''));
+  return m ? Number(m[1].replace('-', '.')) : 0;
+};
+
+/**
+ * From a service's model list, pick a chat model.
+ * quality "fast": a fast, low-cost one (the default). quality "best": the strongest one.
+ */
+export function pickModel(ids, quality = 'fast') {
   const usable = ids.map((id) => String(id).replace(/^models\//, '')).filter((id) => id && !NOT_CHAT.test(id));
   if (!usable.length) return null;
-  const score = (id) => (FAST.test(id) ? 2 : 0) - (UNSTABLE.test(id) ? 1 : 0);
-  return [...usable].sort((a, b) => score(b) - score(a) || a.length - b.length || a.localeCompare(b))[0];
+  const score =
+    quality === 'best'
+      ? (id) => (STRONGEST.test(id) ? 4 : STRONG.test(id) ? 3 : GOOD.test(id) ? 2 : 1) - (SMALL.test(id) ? 3 : 0) - (UNSTABLE.test(id) ? 1 : 0)
+      : (id) => (FAST.test(id) ? 2 : 0) - (UNSTABLE.test(id) ? 1 : 0);
+  const tie = quality === 'best' ? (a, b) => version(b) - version(a) : (a, b) => a.length - b.length;
+  return [...usable].sort((a, b) => score(b) - score(a) || tie(a, b) || a.localeCompare(b))[0];
 }

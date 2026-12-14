@@ -58,6 +58,10 @@ export function aiSettings(root, env = process.env) {
     serviceName: service?.name ?? (url ? new URL(url).host : 'the AI service'),
     url: (url || service?.url || 'https://api.openai.com/v1').replace(/\/+$/, ''),
     model: env.PROOF_PR_AI_MODEL || cfg.model || service?.model || null,
+    // "user": the user named the model; proof-pr never replaces it. "default": proof-pr's choice.
+    modelFrom: env.PROOF_PR_AI_MODEL || cfg.model ? 'user' : 'default',
+    // "fast" (the default) or "best": which model proof-pr picks when the user named none.
+    quality: String(env.PROOF_PR_AI_QUALITY || cfg.quality || 'fast').toLowerCase() === 'best' ? 'best' : 'fast',
     key,
     keyHeader: cfg.keyHeader ?? null,
     maxTokens: Number(cfg.maxTokens ?? 16000),
@@ -131,15 +135,32 @@ async function send(fetchImpl, url, init, { tries = 3, waitMs = 3000 } = {}) {
   }
 }
 
-/** When no model is set: ask the service which models it has, and pick a fast, low-cost one. */
-export async function resolveModel(settings, fetchImpl = globalThis.fetch) {
-  if (settings.model) return settings.model;
-  if (settings.provider === 'anthropic') return 'claude-opus-5-5';
-  const res = await send(fetchImpl, endpoint(settings.url, '/models'), { headers: headersFor(settings), signal: AbortSignal.timeout(60000) }, { waitMs: settings.retryWaitMs ?? 3000 });
+/** The models this key can use, as the service lists them. */
+export async function listModels(settings, fetchImpl = globalThis.fetch) {
+  const path = settings.provider === 'anthropic' ? (/\/v1$/.test(settings.url) ? '/models' : '/v1/models') : '/models';
+  const res = await send(fetchImpl, endpoint(settings.url, path), { headers: headersFor(settings), signal: AbortSignal.timeout(60000) }, { waitMs: settings.retryWaitMs ?? 3000 });
   if (!res.ok) throw await failure(res, settings);
   const json = await res.json();
-  const ids = (json.data ?? json.models ?? []).map((m) => (typeof m === 'string' ? m : m.id ?? m.name)).filter(Boolean);
-  const model = pickModel(ids);
+  return (json.data ?? json.models ?? []).map((m) => (typeof m === 'string' ? m : m.id ?? m.name)).filter(Boolean);
+}
+
+/**
+ * The model to use. A model the user named is always used as it is.
+ * Otherwise: quality "fast" uses proof-pr's tested default (or a fast, low-cost one from the service's list);
+ * quality "best" asks the service for its models and picks the strongest.
+ */
+export async function resolveModel(settings, fetchImpl = globalThis.fetch) {
+  if (settings.model && (settings.modelFrom === 'user' || settings.quality !== 'best')) return settings.model;
+  if (!settings.model && settings.quality !== 'best' && settings.provider === 'anthropic') return 'claude-opus-5-5';
+  let ids;
+  try {
+    ids = await listModels(settings, fetchImpl);
+  } catch (e) {
+    // The list is not available: fall back to the tested default, if there is one.
+    if (settings.model) return settings.model;
+    throw e;
+  }
+  const model = pickModel(ids, settings.quality) ?? settings.model;
   if (!model) throw new Error(`${settings.serviceName} lists no chat model proof-pr can use. Set "ai": { "model": "..." } in .proof-pr.json.`);
   return model;
 }

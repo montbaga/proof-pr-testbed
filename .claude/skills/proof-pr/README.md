@@ -22,7 +22,7 @@ Other PR skills *say* the code works. proof-pr *shows* it.
 
 1. **On your computer**: type `/proof-pr` in your coding agent, or run `proof-pr note` with any AI model.
 2. **Automatically on every push**: the pipeline runs the tests, screenshots and risk check, and keeps one comment up to date. Free, no AI.
-3. **On request, from the pull request page**: a team member asks for a note written by your AI model. Optional.
+3. **An AI note, once per pull request**: if the project has an AI key, your AI model writes a note by itself the first time the pull request is ready for review (never on drafts, never for forks). After that, a team member asks for a new one from the pull request page. Optional: no key, no AI.
 
 ## On your computer
 
@@ -76,7 +76,15 @@ Anything else (a company AI gateway, Azure OpenAI, a model on your computer) tak
 | Azure OpenAI | `"ai": { "url": "https://<resource>.openai.azure.com/openai/deployments/<deployment>?api-version=2024-10-21", "model": "<deployment>", "keyHeader": "api-key" }` |
 | Ollama or LM Studio on your computer | `"ai": { "service": "ollama" }` or `"ai": { "service": "lmstudio" }` (no key needed) |
 
-To use a different model, add `"model": "<name>"`. If you set none and the service has no default above, proof-pr asks the service which models it has and picks a fast, low-cost one; the note says which model wrote it.
+**Which model.** Nobody has to know model names:
+
+| You want | In `.proof-pr.json` | What proof-pr does |
+|---|---|---|
+| Fast and low-cost (the default) | nothing | Uses the model in the table above, or picks a fast, low-cost one from the service's list |
+| The best quality | `"ai": { "quality": "best" }` | Asks the service which models the key can use, and picks the strongest (newest first) |
+| Your own model | `"ai": { "model": "<name>" }` (and `"url"` for your own server) | Uses exactly that model, and never replaces it |
+
+`proof-pr models` lists the models your key can use, with the fast pick and the best pick marked. The note always says which model wrote it.
 
 **A key only goes to the service it belongs to.** proof-pr never tries a key on other services to find out where it works. If it cannot tell, it asks for the one-word `service` setting. If a service rejects the key, the error says which service the key looks like, so a key in the wrong place is easy to spot.
 
@@ -99,11 +107,22 @@ It finds out whether the project is on GitHub, GitLab or Azure DevOps, and write
 | | GitHub | GitLab | Azure DevOps |
 |---|---|---|---|
 | Every push to a pull request | Checks run, one comment is updated | Same | Same |
-| Ask for an AI note | Comment `/proof-pr` | Click **Run** on the `proof-pr-note` job | Click **Queue** on the `proof-pr-note` check |
+| First AI note (with a key) | By itself, when the pull request is opened or marked ready | By itself, on the first push that is not a draft | By itself, on the first run that is not a draft |
+| Ask for a new AI note | Comment `/proof-pr` | Click **Run** on the `proof-pr-note` job | Click **Queue** on the `proof-pr-note` check |
 | Checks only, now | Comment `/proof-pr refresh` | Run the `proof-pr` job again | Queue the `proof-pr` check again |
 | Who may ask | People with write access | Team members who may run pipelines | Team members who may queue builds |
 | Login for comments | Built in | `PROOF_PR_GITLAB_TOKEN` (project access token, `api` scope) | Built in (`System.AccessToken`), after one permission (below) |
-| AI key (optional) | Secret `PROOF_PR_AI_KEY` | Masked variable `PROOF_PR_AI_KEY` | Secret variable `PROOF_PR_AI_KEY` on the note pipeline |
+| AI key (optional) | Secret `PROOF_PR_AI_KEY` | Masked variable `PROOF_PR_AI_KEY` | Secret variable `PROOF_PR_AI_KEY` on both pipelines, or in a variable group (`setup-ci --variable-group NAME`) |
+
+**When the AI writes by itself** is one setting in `.proof-pr.json`:
+
+| `"ai": { "auto": ... }` | What happens |
+|---|---|
+| `"once"` (the default) | One note per pull request, the first time it is ready for review. Later pushes only update the free checks, and the comment says when the note is out of date. |
+| `"every-push"` | A new note on every push that changes the code. Costs more. |
+| `"off"` | Only when a team member asks. |
+
+The AI step never runs the pull request's code and has no login to GitHub, GitLab or Azure DevOps. The checks step decides whether a note is due (it can read the pull request but never sees the AI key) and hands the answer on.
 
 **GitHub:** the `/proof-pr` comment works once the workflow file is on the main branch.
 
@@ -117,15 +136,27 @@ It finds out whether the project is on GitHub, GitLab or Azure DevOps, and write
 
 proof-pr's comment is a closed thread, so it never counts as an open review comment that would block completing the pull request.
 
-### What the automatic comment says
+### What the comment says
 
-On each push it runs the proof (and screenshots, if set up) again, names any failing tests, shows the Risk facts, and says whether the AI note still matches the code. It lists names in the note that no longer exist. It never changes the note itself.
+The pipeline keeps **one comment** per pull request, in two parts:
+
+```
+## AI note                         written once by your AI model, kept as it is
+   Is it still right for the code?   (updated on every push)
+   What changed, the changed lines, how the parts fit together,
+   special things to note, merge danger, where to start reading
+---
+## Checks for the latest push      new on every push, free, no AI
+   Proof (tests on the old and new code), screenshots, risk
+```
+
+On each push the checks part is run again: it names any failing tests, shows new screenshots and the Risk facts. The AI note is never changed by a push; the line above it says whether it still matches the code and lists names in it that no longer exist. Test results and screenshots appear once, in the checks part. A note someone posts from their own computer stays its own comment, under their name.
 
 ### Safety
 
 - **The AI never gets the code platform login, and runs none of the pull request's code.** In the pipeline, the AI step only reuses the test results and pictures the checks step already made. A separate step that is not the AI posts the note.
 - **Your tests never see any login or AI key.** They are removed before any of your code runs.
-- **Strangers cannot start it.** Only team members can ask for a note.
+- **Strangers cannot start it.** Only team members can ask for a note, and pull requests from forks never get one by themselves (GitHub, GitLab and Azure DevOps give forks no secrets).
 - **Fork code never runs with your secrets.** On GitHub, a `/proof-pr` comment on a PR from a fork is refused; automatic checks on fork PRs run without secrets, and the result goes to the job summary.
 - The checkout does not keep the login in git's settings.
 - GitHub: the workflow may write to the repo only when screenshots are set up, and then only to save pictures on the `proof-pr-assets` branch.
