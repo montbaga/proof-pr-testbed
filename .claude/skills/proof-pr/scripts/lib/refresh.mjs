@@ -260,6 +260,25 @@ export async function postNoteIntoChecks({ cwd, file, pr, base, api, env = proce
 }
 
 /**
+ * After the pipeline's AI step failed: the comment says so, instead of "a note is being written now".
+ * A note already in the comment stays.
+ */
+export async function showNoteFailed({ cwd, pr, reason, api, env = process.env } = {}) {
+  const root = repoRoot(cwd);
+  const number = Number(pr ?? ciDefaults(env).pr) || null;
+  const { client } = connect(root, { env, api });
+  if (!client || !number) return false;
+  const own = ownComment(await client.comments(number), await client.me());
+  if (!own || !STATUS_RE.test(own.body)) return false;
+  const ask = askText(detect(root, env)?.kind, env);
+  const kept = EXPLAIN_RE.exec(own.body)?.[1];
+  const status = `The AI could not write ${kept ? 'a new' : 'a'} note this time (${reason}).${kept ? ` The one below was written for ${short(kept)}.` : ''} For a new try, ${ask}.`;
+  const body = own.body.replace(STATUS_RE, () => `${STATUS_START}\n${status}\n${STATUS_END}`);
+  if (body !== own.body) await client.updateComment(number, own.id, body);
+  return true;
+}
+
+/**
  * After the pipeline posted the AI note as its own comment (there was no checks comment to put it in, or it was
  * too long): the checks comment says the note is for this exact commit. Only the status part changes.
  */
