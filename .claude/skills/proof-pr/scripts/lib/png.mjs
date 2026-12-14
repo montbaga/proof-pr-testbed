@@ -221,28 +221,34 @@ export function comparePng(beforeBuf, afterBuf, { threshold = 32 } = {}) {
   const height = Math.max(a.height, b.height);
   const out = new Uint8Array(width * height * 4);
   const mask = new Uint8Array(width * height);
+  const same = (ax, ay, bx, by) => {
+    if (ax >= a.width || ay < 0 || ay >= a.height || bx >= b.width || by >= b.height) return false;
+    const ia = (ay * a.width + ax) * 4;
+    const ib = (by * b.width + bx) * 4;
+    return (
+      Math.max(Math.abs(a.data[ia] - b.data[ib]), Math.abs(a.data[ia + 1] - b.data[ib + 1]), Math.abs(a.data[ia + 2] - b.data[ib + 2])) <= threshold
+    );
+  };
+  // When something was added or removed, everything under it moves. Moved is not changed:
+  // a pixel that matches the old picture shifted by the change in page height counts as unchanged.
+  const shift = b.height - a.height;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (same(x, y, x, y)) continue;
+      if (shift !== 0 && same(x, y - shift, x, y)) continue;
+      mask[y * width + x] = 1;
+    }
+  }
   let changed = 0;
   let top = height;
   let bottom = -1;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const o = (y * width + x) * 4;
-      const inA = x < a.width && y < a.height;
       const inB = x < b.width && y < b.height;
-      const ia = (y * a.width + x) * 4;
       const ib = (y * b.width + x) * 4;
-      let diff = !(inA && inB);
-      if (!diff) {
-        diff =
-          Math.max(
-            Math.abs(a.data[ia] - b.data[ib]),
-            Math.abs(a.data[ia + 1] - b.data[ib + 1]),
-            Math.abs(a.data[ia + 2] - b.data[ib + 2]),
-          ) > threshold;
-      }
-      if (diff) {
+      if (mask[y * width + x]) {
         changed++;
-        mask[y * width + x] = 1;
         if (y < top) top = y;
         if (y > bottom) bottom = y;
       }
