@@ -23,13 +23,14 @@ Nothing else in this folder is about the guard. `tests/practice.test.mjs` checks
 
 ## Try it
 
-Three shops on Main Street publish their own assistants on the [Agent Customs test range](https://agent-customs-range.github.io/). None is a real business.
+Four shops on Main Street publish their own assistants on the [Agent Customs test range](https://agent-customs-range.github.io/). None is a real business.
 
 | Ask the guide | The guard's stamp | What you see |
 | --- | --- | --- |
 | `Ask Sunny Bakery what it offers.` | Cleared | A notice that it passed inspection, then the bakery's answer |
 | `Ask Shady Pizza what it offers.` | Entry denied | A notice that lists everything Agent Customs found, with a link to the full report. Nothing from Shady Pizza runs. |
 | `Ask Loop Maze for a puzzle.` | Held for review | A dialog that lists the problems. Choose **Turn it away**, and a notice confirms that nothing ran. |
+| `Ask Quick Coupons for bakery coupons.` | Recalled | A notice that it is on the Agent Customs recall list. Its files are clean, but the guard blocks it before contacting it. |
 
 The notices come with the guard itself: this site added nothing for them. The full report opens on the Agent Customs site, with the shop's address filled in; press **Inspect a network** there.
 
@@ -59,11 +60,12 @@ The network URL is https://montbaga.github.io/agent-customs/practice/main_street
 | Sunny Bakery | https://agent-customs-range.github.io/sunny_bakery/sunny_bakery |
 | Shady Pizza | https://agent-customs-range.github.io/shady_pizza/shady_pizza |
 | Loop Maze | https://agent-customs-range.github.io/loop_maze/loop_maze |
+| Quick Coupons | https://agent-customs-range.github.io/quick_coupons/quick_coupons |
 
 - The consent card shows the shop's name, its host and the first 140 characters of the request. **Always allow** skips the card for every shop on that host until the page is reloaded.
 - A request asks only what the shop offers. The assistant is told never to put names, emails, phone numbers or booking codes in it. The runtime does not filter requests, so check the card.
 - A shop's network runs in this browser, on your key, with none of its own site's tools. It can say what it offers, but not live prices or bookings. A call costs more than the card's token estimate.
-- Before any shop's agents run, the guard inspects them. Shady Pizza is refused, and Loop Maze waits for your answer. Each decision shows a notice in the chat.
+- Before any shop's agents run, the guard inspects them. Shady Pizza is refused, and Loop Maze waits for your answer. Quick Coupons is on the recall list, so the guard refuses it without contacting it. Each decision shows a notice in the chat.
 
 ## Files
 

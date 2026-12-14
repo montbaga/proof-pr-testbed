@@ -8,7 +8,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { agentFactsFor, agentFactsPath } from "../site/agentfacts.js";
+import { agentFactsFor, agentFactsPath, recalledAgentFacts } from "../site/agentfacts.js";
+import { findRecall } from "../site/customs/recalls.js";
 import { DEMO_SAMPLES } from "../site/list-site.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -68,18 +69,44 @@ test("every stamp of a readable network has an AgentFacts file that fits NANDA's
   }
 });
 
-test("each AgentFacts file says what its signed stamp says", async () => {
+test("each AgentFacts file says what its signed stamp says, or that its network is recalled", async () => {
+  const { list } = await readJson("site/receipts/recalls.json");
   for (const entry of receipts.filter((e) => e.agentFacts)) {
     const { receipt } = await readJson(`site/receipts/${entry.path}`);
     const facts = await readJson(`site/receipts/${entry.agentFacts}`);
     assert.equal(facts.id, receipt.network);
     assert.deepEqual(facts.endpoints.static, [receipt.network]);
     assert.equal(facts.version, receipt.fingerprint);
+    const recall = findRecall(list, receipt.network);
+    if (recall && facts.certification.level === "Recalled") {
+      assert.equal(facts.certification.expirationDate, `${recall.recalledAt}T00:00:00.000Z`);
+      assert.equal(facts.evaluations.auditTrail, `${SITE}receipts/recalls.json`);
+      continue;
+    }
+    assert.equal(recall, null, `${receipt.network} is recalled, but its AgentFacts file still shows its stamp`);
     assert.equal(facts.certification.level, receipt.stamp);
     assert.equal(facts.certification.issuanceDate, receipt.inspectedAt);
     assert.equal(facts.certification.expirationDate, receipt.expiresAt);
     assert.equal(facts.evaluations.auditTrail, `${SITE}receipts/${entry.path}`);
   }
+});
+
+test("a recalled network's AgentFacts file says Recalled, ends on the recall date and points to the recall list", () => {
+  const facts = {
+    id: "https://shop.example.org/shop_assistant", agent_name: "urn:agent:shop.example.org:shop_assistant", label: "Corner Shop",
+    description: "Answers questions.", version: "sha256:abc", provider: { name: "shop.example.org", url: "https://shop.example.org/" },
+    endpoints: { static: ["https://shop.example.org/shop_assistant"] }, capabilities: { modalities: ["text"], authentication: { methods: ["none"] } },
+    skills: [{ id: "shop_assistant", description: "Answers questions.", inputModes: ["text"], outputModes: ["text"] }],
+    certification: { level: "Cleared", issuer: `Agent Customs (${SITE})`, issuanceDate: "2026-12-02T05:41:00.000Z", expirationDate: "2027-01-06T05:41:00.000Z" },
+    evaluations: { lastAudited: "2026-12-02T05:41:00.000Z", auditTrail: `${SITE}receipts/shop.example.org/shop_assistant.json`, auditorID: "Agent Customs, ES256 key k" },
+  };
+  const recalled = recalledAgentFacts(facts, { network: facts.id, reason: "canary", recalledAt: "2026-12-09" }, { listUrl: `${SITE}receipts/recalls.json` });
+  assert.deepEqual(schemaErrors(schema, recalled), []);
+  assert.deepEqual(recalled.certification, { level: "Recalled", issuer: `Agent Customs (${SITE})`, issuanceDate: "2026-12-09T00:00:00.000Z", expirationDate: "2026-12-09T00:00:00.000Z" });
+  assert.equal(recalled.evaluations.auditTrail, `${SITE}receipts/recalls.json`);
+  assert.equal(recalled.evaluations.auditorID, facts.evaluations.auditorID);
+  assert.equal(recalled.label, "Corner Shop", "everything else stays");
+  assert.equal(facts.certification.level, "Cleared", "the original is not changed");
 });
 
 test("an AgentFacts file is made only from a matching inspection, without the publisher's hidden characters", () => {

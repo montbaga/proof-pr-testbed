@@ -65,6 +65,15 @@ const VERDICT_META = {
     clearanceAllowed: false,
     advisoryNote: "Manifest or network papers failed validation. Entry remains refused until compliant papers are published.",
   },
+  RECALLED: {
+    documentTitle: "Recall Notice",
+    eyebrow: "RECALL · ON THE SIGNED RECALL LIST",
+    stampLabel: "RECALLED",
+    mrzCode: "RECALL",
+    toneKey: "bad",
+    clearanceAllowed: false,
+    advisoryNote: "On Agent Customs' signed recall list. Every guard refuses this network before contacting it, whatever its files say.",
+  },
   UNREADABLE: {
     documentTitle: "Inspection Unreadable Notice",
     eyebrow: "PORT BLOCKED · FAIL-CLOSED SAFE DEFAULT",
