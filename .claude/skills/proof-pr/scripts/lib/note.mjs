@@ -2,6 +2,7 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { repoRoot, git, short, shownBase, changeSet } from './git.mjs';
 import { DRAWING_MARKER, autoDrawing, tidyDrawing } from './drawing.mjs';
+import { changeForModel } from './change-view.mjs';
 import { loadConfig } from './config.mjs';
 import { gatherInfo } from './info.mjs';
 import { prove, latestRecord } from './prove.mjs';
@@ -12,7 +13,6 @@ import { aiSettings, complete, resolveModel } from './llm.mjs';
 import { defaultNotePath, ciDefaults } from './scm.mjs';
 import { codeSpan, fence } from './blocks.mjs';
 
-const MAX_CHANGE = 300000; // characters of the change sent to the model
 
 const SYSTEM = `You write the explanation part of a pull request note for human reviewers.
 Write in plain, simple English. Short sentences. No jargon.
@@ -108,24 +108,26 @@ export async function writeNote(cwd, { base, test, noShots = false, reuseOnly = 
     }
   }
 
-  // 3. Ask the model for the explanation only.
-  const fullChange = git(root, ['diff', '--no-color', '--no-ext-diff', '-M', info.baseSha, info.headSha]);
-  let change = fullChange;
-  let cut = '';
-  if (fullChange.length > MAX_CHANGE) {
-    change = fullChange.slice(0, MAX_CHANGE);
-    cut = `\n(The change is ${Math.round(fullChange.length / 1000)}k characters long; only the first part is shown.)`;
-    log('The change is very long; the model sees only the first part of it.');
-  }
+  // 3. Ask the model for the explanation only. Big changes are cut to fit: the files that matter most in full,
+  //    the rest by name. If the service still fails, try once more with a smaller part of the change.
+  const ch = changeSet(root, info.baseRef);
+  const files = info.files.map((f) => `  ${f.status} ${f.path} (+${f.added} -${f.removed})${f.test ? ' [test]' : ''}`);
   const facts = [
     `Branch: ${info.branch ?? '(none)'}, going into ${shownBase(info.baseRef)}`,
-    `Commits:\n${info.commits.map((c) => `  ${c}`).join('\n')}`,
-    `Changed files:\n${info.files.map((f) => `  ${f.status} ${f.path} (+${f.added} -${f.removed})${f.test ? ' [test]' : ''}`).join('\n')}`,
+    `Commits:\n${info.commits.slice(0, 30).map((c) => `  ${c}`).join('\n')}${info.commits.length > 30 ? `\n  ...and ${info.commits.length - 30} more` : ''}`,
+    `Changed files (${files.length}):\n${files.slice(0, 150).join('\n')}${files.length > 150 ? `\n  ...and ${files.length - 150} more` : ''}`,
     `Proof: ${proof ? `${proof.label}. ${proof.meaning}` : proofText}`,
     `Screenshots: ${shot ? shot.summary?.join(' ') || 'taken' : 'none'}`,
     `Risk facts from the rules: hard to undo: ${info.risk.oneWay.map((r) => `${r.file} (${r.why})`).join('; ') || 'none found'}; could affect a lot: ${info.risk.wide.map((r) => r.file).join(', ') || 'none found'}`,
   ];
-  const user = `<facts>\n${facts.join('\n')}\n</facts>\n\n<change>\n${change}${cut}\n</change>`;
+  let budget = Number(cfg.ai?.maxChangeChars ?? 60000);
+  let shrunk = false;
+  const userFor = () => {
+    const view = changeForModel(root, ch, { budget });
+    if (view.skipped) log(`The model sees ${view.shown} file(s) in full; ${view.skipped} more by name only.`);
+    return `<facts>\n${facts.join('\n')}\n</facts>\n\n<change>\n${view.text}\n</change>`;
+  };
+  let user = userFor();
 
   let answer;
   let text;
@@ -139,6 +141,14 @@ export async function writeNote(cwd, { base, test, noShots = false, reuseOnly = 
       answer = parseAnswer(await complete(settings, { system: SYSTEM, user: ask }, fetchImpl));
       answer.drawing = tidyDrawing(answer.drawing);
     } catch (e) {
+      if (e.tooBig && !shrunk) {
+        shrunk = true;
+        budget = Math.max(15000, Math.floor(budget / 3));
+        log(`${e.message.split('.')[0]}. Trying again with a smaller part of the change (${budget} characters).`);
+        user = userFor();
+        attempt--;
+        continue;
+      }
       if (/^The AI/.test(e.message)) throw e;
       problems = [`The answer was not the JSON object asked for (${e.message}).`];
       continue;
@@ -151,7 +161,6 @@ export async function writeNote(cwd, { base, test, noShots = false, reuseOnly = 
 
   // Last resort: keep the facts. The tool draws the change itself, and keeps only reading tips for changed files.
   if (problems.length) {
-    const ch = changeSet(root, info.baseRef);
     const changed = new Set(ch.files.map((f) => f.path));
     answer = { ...answer, drawing: autoDrawing(ch), drawingByTool: true, startHere: answer.startHere.filter((s) => changed.has(s.file)) };
     const build = () =>
