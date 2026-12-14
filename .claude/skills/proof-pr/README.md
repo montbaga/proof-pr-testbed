@@ -7,7 +7,7 @@ Other PR skills *say* the code works. proof-pr *shows* it.
 | | Other PR skills | proof-pr |
 |---|---|---|
 | "It works" | The AI says so | Runs the PR's tests on the old code and on the new code, and shows both results |
-| "It looks right" | A promise, or nothing | Before and after screenshots, plus a picture that marks every changed pixel |
+| "It looks right" | A promise, or nothing | Before and after screenshots, plus a picture with red boxes around what changed (content that only moved down is not boxed) |
 | Which test? | The AI guesses | Suggests the tests that the PR changed, that are named like the changed files, or that use them |
 | Drawings of the change | Can name things that do not exist | Every file and code name is checked against the real code |
 | Risk ("can we undo this?") | The AI grades its own work | Rules find hard-to-undo changes; the AI cannot contradict them |
@@ -15,6 +15,8 @@ Other PR skills *say* the code works. proof-pr *shows* it.
 | Posting | Some post or overwrite your PR description by themselves | Shows a preview, posts only after you say yes, never touches the description |
 | Which AI | One vendor | Any model: Claude, OpenAI, Azure OpenAI, Gemini, Mistral, Groq, OpenRouter, a company gateway, or a model on your own computer |
 | Where | GitHub only | GitHub, GitLab and Azure DevOps, on your computer or in the team's pipeline |
+| Explanation | One of: a why, special notes and a drawing (HumanLayer), or a drawing, evidence and merge danger (Matt Pocock) | All of them: related tickets, why, the real changed lines, how the parts fit together, special things to note, merge danger (door and blast radius) and where to start reading, each checked against the code |
+| Speed | Whatever the agent does | Runs only the tests linked to the change (`"test": "auto"`): about a minute even on a 52-file pull request |
 
 ## Three ways to use it
 
@@ -42,7 +44,15 @@ No coding agent? `proof-pr note` writes the whole note with your AI model, then 
 
 ## Any AI model
 
-The tool makes the facts (tests, pictures, risk). The AI model only writes the explanation around them: one sentence on why, a small drawing, a sentence on risk, and where to start reading. The result must pass the same checks. If the model makes up a name, it is told and tries again; if it keeps getting it wrong, its drawing is left out.
+The tool makes the facts (tests, pictures, risk rules, related tickets). The AI model only writes the explanation around them:
+
+- **What changed**: one sentence on why, and the most important changed lines, copied from the change (long lines are cut to the part that changed).
+- **How it fits together**: for bigger changes, a few lines with arrows showing how the changed parts connect.
+- **Special things to note**: one to three things a reviewer must know before merging.
+- **Merge danger**: the **door** (one-way: hard to undo, like a published version or changed data; two-way: a revert undoes it) and the **blast radius** (what could break, for whom). When the rules found something hard to undo, the door is one-way, whatever the AI said.
+- **Where to start reading**: the one to three files to open first.
+
+The result must pass the same checks: every file and code name must exist, every drawing line must really have changed, and nothing may call a hard-to-undo change easy to undo. If the model gets something wrong, it is told what and tries again; if it keeps getting it wrong, the tool draws the change itself. For a big pull request, the model reads the files that matter most first, and the tool tries again if the AI service has a passing problem.
 
 **Any key works.** Put it in `PROOF_PR_AI_KEY` (a pipeline secret, or an environment variable on your computer). Nothing else is needed for keys proof-pr recognizes by their first letters:
 
