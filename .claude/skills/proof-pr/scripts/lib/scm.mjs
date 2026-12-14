@@ -8,7 +8,7 @@ import { parseAzureRemote, getAzureToken, makeAzureApi, azureClient } from './az
 
 function githubClient(api, { owner, repo }) {
   const r = `/repos/${owner}/${repo}`;
-  const shape = (pr) => (pr ? { number: pr.number, headSha: pr.head?.sha, url: pr.html_url } : null);
+  const shape = (pr) => (pr ? { number: pr.number, headSha: pr.head?.sha, url: pr.html_url, draft: Boolean(pr.draft) } : null);
   return {
     kind: 'github',
     label: 'PR',
@@ -26,8 +26,7 @@ function githubClient(api, { owner, repo }) {
     },
     async updateComment(_number, id, body) {
       return { url: (await api('PATCH', `${r}/issues/comments/${id}`, { body })).html_url };
-    },
-    uploadPictures: (files) => uploadImages(api, { owner, repo, files }),
+    },    uploadPictures: (files) => uploadImages(api, { owner, repo, files }),
     async reply(number, body) {
       await api('POST', `${r}/issues/${number}/comments`, { body });
     },
@@ -132,6 +131,14 @@ export async function upsert(client, number, body, { marker = MARKER, commit, me
 }
 
 /** PR number and base branch from the CI environment, when not given. */
+/** A line that shows as a warning on the pipeline run (Azure Pipelines, GitHub Actions); elsewhere a plain line. */
+export function pipelineWarning(message, env = process.env) {
+  const text = String(message).replace(/[\r\n]+/g, ' ');
+  if (env.TF_BUILD === 'True') return `##vso[task.logissue type=warning]${text.replace(/;/g, '%3B').replace(/]/g, '%5D')}`;
+  if (env.GITHUB_ACTIONS === 'true') return `::warning::${text.replace(/%/g, '%25')}`;
+  return `Warning: ${text}`;
+}
+
 export function ciDefaults(env = process.env) {
   if (env.TF_BUILD === 'True' && env.SYSTEM_PULLREQUEST_PULLREQUESTID) {
     const target = (env.SYSTEM_PULLREQUEST_TARGETBRANCH ?? '').replace(/^refs\/heads\//, '');
