@@ -33,6 +33,8 @@ export const VERDICTS = {
   DENIED: { code: "DENIED", stamp: "Entry denied", title: "Entry denied", tone: "bad" },
   INVALID: { code: "INVALID", stamp: "Papers not in order", title: "Papers not in order", tone: "bad" },
   UNREADABLE: { code: "UNREADABLE", stamp: "Could not inspect", title: "Could not inspect", tone: "warn" },
+  // Not a result of the rules: the network is on Agent Customs' signed recall list (recalls.js).
+  RECALLED: { code: "RECALLED", stamp: "Recalled", title: "Recalled", tone: "bad" },
 };
 
 const LOOPBACK = /^(localhost|127(?:\.\d+){3}|\[::1\])$/i;

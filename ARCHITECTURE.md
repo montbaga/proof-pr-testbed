@@ -181,6 +181,8 @@ Owners join the list through a listing request. The report's **List this site fo
 
 Each stamp is also written as a NANDA AgentFacts file ([`site/agentfacts.js`](site/agentfacts.js)) next to the receipt: the verdict and its dates go in `certification`, and `evaluations.auditTrail` points to the signed receipt. The file is made only from an inspection whose fingerprint matches the stamp, with invisible characters removed from the publisher's text.
 
+A recall takes trust back from a network on every site at once. When the canary (Lock 3) catches a partner, the notice links to a recall request ([`.github/ISSUE_TEMPLATE/recall-site.yml`](.github/ISSUE_TEMPLATE/recall-site.yml)) with only the partner's address in it. The recall robot ([`tools/recall-site.mjs`](tools/recall-site.mjs)) works like the listing robot, on the branch `recall/queue`, but it inspects only to show the maintainer what the files say today: what happened in the visitor's browser cannot be checked again, so the maintainer decides by merging. The stamp workflow signs [`tools/recall-sites.json`](tools/recall-sites.json) into `site/receipts/recalls.json` ([`site/customs/recalls.js`](site/customs/recalls.js)). The guard reads that list once per page, checks it against the public key built into the guard, and refuses a recalled partner in the runtime's `resolveRemote`, after the consent card and before the partner's first file is fetched. A recall covers every version of a network. If the list cannot be read, the guard inspects as usual. A recalled network gets no new stamps, and if it had one, its AgentFacts file is rewritten with `certification.level` "Recalled", ending on the recall date, and the recall list as `evaluations.auditTrail` ([`recalledAgentFacts`](site/agentfacts.js)).
+
 ---
 
 ## 8 · How it is tested
@@ -208,7 +210,7 @@ Each stamp is also written as a NANDA AgentFacts file ([`site/agentfacts.js`](si
 | [`practice/`](practice/) | Main Street Guide, an ordinary site with the guard added in two lines |
 | [`range/`](range/) | Test networks, some honest and some deliberately unsafe |
 | [`bin/`](bin/), [`action.yml`](action.yml), [`extension/`](extension/) | The command line tool, the GitHub Action and the browser extension |
-| [`tests/`](tests/) | 205 automatic tests, the frozen attack sets and the real-world snapshots |
+| [`tests/`](tests/) | 284 automatic tests, the frozen attack sets and the real-world snapshots |
 | [`tools/`](tools/) | The benchmark, the stamp signer, the local server and the builders |
 
 ---

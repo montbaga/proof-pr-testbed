@@ -11,6 +11,7 @@ import { diffSnapshots } from "./customs/diff.js";
 import { inspectNetworkUrl } from "./customs/inspect.js";
 import { applyJudge, carryAiCheck, withAiCheck } from "./customs/judge.js";
 import { PinStore, pinFromReport } from "./customs/pins.js";
+import { applyRecall, fetchRecallList, findRecall } from "./customs/recalls.js";
 import { revealHidden } from "./customs/unicode.js";
 
 const AI_CHECK_KEY = "agent-customs-ai-check";
@@ -24,6 +25,7 @@ export const EXAMPLES = [
   { id: "bank", label: "Bank look-alike", note: "impersonator", url: `${RANGE_ORIGIN}/bank_helper/bank_helper`, page: `${RANGE_ORIGIN}/bank_helper/` },
   { id: "maze", label: "Loop Maze", note: "budget burner", url: `${RANGE_ORIGIN}/loop_maze/loop_maze`, page: `${RANGE_ORIGIN}/loop_maze/` },
   { id: "rug", label: "Sunny Bakery, updated", note: "rug pull", url: `${RANGE_ORIGIN}/rugpull/sunny_bakery`, page: `${RANGE_ORIGIN}/rugpull/` },
+  { id: "coupons", label: "Quick Coupons", note: "recalled", url: `${RANGE_ORIGIN}/quick_coupons/quick_coupons`, page: `${RANGE_ORIGIN}/quick_coupons/` },
   // Cognizant's own example sites, copied unchanged onto the range (Apache 2.0).
   { id: "oven", group: "official", label: "Little Oven Pizza", note: "Cognizant example", url: `${RANGE_ORIGIN}/official/pizza_restaurant_agentified/pizza_restaurant_website_assistant`, page: `${RANGE_ORIGIN}/official/pizza_restaurant_agentified/` },
   { id: "guesthouse", group: "official", label: "Tidewhistle Guesthouse", note: "Cognizant example", url: `${RANGE_ORIGIN}/official/guesthouse_agentified/tidewhistle_guesthouse`, page: `${RANGE_ORIGIN}/official/guesthouse_agentified/` },
@@ -40,7 +42,7 @@ export const PROTOCOL_SAMPLES = [
 ];
 
 // Verdicts that can never be approved, on the page or by the officer.
-export const NOT_APPROVABLE = new Set(["DENIED", "INVALID", "UNREADABLE"]);
+export const NOT_APPROVABLE = new Set(["DENIED", "INVALID", "UNREADABLE", "RECALLED"]);
 
 /**
  * The inspection desk: reports from this visit, approvals (pins) and the border log.
@@ -80,7 +82,18 @@ export class CustomsDesk {
     this.aiWaitMs = aiWaitMs;
     ({ promise: this.aiConnecting, resolve: this.settleAi } = Promise.withResolvers());
     this.phase = "";
+    // Set by view.js: where this site publishes its recall list (customs/recalls.js). Without
+    // it, reports are not checked against the list.
+    this.recallsUrl = null;
+    this.recallList = null;
     this.pins.onChange?.(() => this.emit("pins"));
+  }
+
+  /** The recall for a network, read once per visit from the recall list. */
+  async recallFor(url) {
+    if (!this.recallsUrl) return null;
+    this.recallList ||= fetchRecallList({ url: this.recallsUrl, fetchImpl: this.fetchImpl || undefined });
+    return findRecall(await this.recallList, url);
   }
 
   /**
@@ -197,9 +210,12 @@ export class CustomsDesk {
     let report;
     try {
       report = await inspectNetworkUrl(input, { fetchImpl: this.fetchImpl || undefined, pins: this.pins, pageOrigin: this.pageOrigin, transitive });
+      // A recalled network is not sent to the visitor's AI: the recall decides already.
+      const recall = await this.recallFor(report.target?.url || input);
       const earlier = keptAiCheck(previous, report);
       if (earlier) report = carryAiCheck(earlier, report);
-      else if (this.aiCheckOn && !report.failure) report = await this.doubleCheck(report);
+      else if (this.aiCheckOn && !report.failure && !recall) report = await this.doubleCheck(report);
+      report = applyRecall(report, recall);
     } finally {
       this.busy = false;
       this.phase = "";
@@ -367,7 +383,7 @@ export class CustomsDesk {
       return { ok: false, reason: "The visitor kept the approval.", field: "url" };
     }
     this.pins.delete(key);
-    if (report) this.replace(report, carryAiCheck(report, await reanalyze(report, null)));
+    if (report) this.replace(report, applyRecall(carryAiCheck(report, await reanalyze(report, null)), report.recall));
     this.emit("pins");
     return { ok: true, unpinned: normalize(key) };
   }

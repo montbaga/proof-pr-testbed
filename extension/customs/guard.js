@@ -24,20 +24,25 @@
 // It also puts on two locks that hold whatever a scam says (locks.js): a real card number
 // or IBAN never goes to a partner, and after a partner answers, website actions that change
 // something wait for the visitor's click.
+//
+// In a browser it also reads Agent Customs' signed recall list (recalls.js). A recalled
+// partner is refused after its consent card and before it is contacted. If the list cannot be
+// read, partners are inspected as usual.
 
 import { analyzeNetwork } from "./analyze.js";
 import { applyJudge, createEngineJudge } from "./judge.js";
 import { installLocks } from "./locks.js";
 import { PinStore, pinFromReport } from "./pins.js";
+import { AGENT_CUSTOMS_KEY, RECALLS_URL, fetchRecallList, findRecall, recallDate, recallReason, recallReport } from "./recalls.js";
 
 export const DEFAULT_POLICY = Object.freeze({
-  deny: ["DENIED", "INVALID"],
+  deny: ["DENIED", "INVALID", "RECALLED"],
   ask: ["HOLD"],
   pinOnFirstUse: true,
 });
 
 export const STRICT_POLICY = Object.freeze({
-  deny: ["DENIED", "INVALID"],
+  deny: ["DENIED", "INVALID", "RECALLED"],
   ask: ["HOLD", "CONDITIONS", "CLEARED"],
   pinOnFirstUse: false,
 });
@@ -76,6 +81,10 @@ export const STRICT_POLICY = Object.freeze({
  *   on the page, or ask the visitor themselves, so the action lock lets them run.
  * :param options.onLock: Called with {lock, kind, where, reason} whenever a lock blocks
  *   something.
+ * :param options.recalls: Where to read the recall list. In a browser it defaults to Agent
+ *   Customs' own list (RECALLS_URL); elsewhere it is off. false turns it off.
+ * :param options.recallKey: The public key the list must be signed with. Defaults to Agent
+ *   Customs' key.
  * :return: {store, log, policy, locks, uninstall()}
  */
 export function installCustomsGuard(engine, options = {}) {
@@ -103,6 +112,34 @@ export function installCustomsGuard(engine, options = {}) {
     : null;
 
   let locks = null;
+
+  // The recall list is read once, when the first partner is about to be contacted.
+  const recallsUrl = options.recalls === undefined
+    ? (typeof document === "undefined" ? null : RECALLS_URL)
+    : (options.recalls || null);
+  let recallList = null;
+  const recallFor = async (url) => {
+    recallList ||= fetchRecallList({ url: recallsUrl, publicKey: options.recallKey || AGENT_CUSTOMS_KEY });
+    return findRecall(await recallList, url);
+  };
+  const originalResolve = engine.resolveRemote;
+  const ownResolve = Object.prototype.hasOwnProperty.call(engine, "resolveRemote");
+  const checkRecalls = Boolean(recallsUrl) && typeof originalResolve === "function";
+  if (checkRecalls) {
+    engine.resolveRemote = async function recallCheckedRemote(ref, ...rest) {
+      const networkUrl = remoteNetworkUrl(ref, this.top?.base);
+      const recall = networkUrl ? await recallFor(networkUrl) : null;
+      if (recall) {
+        const report = recallReport(networkUrl, recall);
+        report.guard = { decision: "refused", pinned: false };
+        store.delete(networkUrl);
+        log.push(report);
+        options.onReport?.(report);
+        throw refusal(report, false, await showNotice(report, options));
+      }
+      return originalResolve.call(this, ref, ...rest);
+    };
+  }
 
   engine._compile = async function customsCompile(base, manifest, entry, opts = {}) {
     const compiled = await original.call(this, base, manifest, entry, opts);
@@ -189,7 +226,9 @@ export function installCustomsGuard(engine, options = {}) {
     isForeignPartner: (base, name) => Boolean(partnerInfo.get(`${String(base).replace(/\/$/, "")}/${name || ""}`)?.allowLanguage),
     notify: (event) => {
       options.onLock?.(event);
-      showLockNoticeSafe(event, options);
+      // The notice offers a recall request only for agent networks this guard inspected.
+      const partners = (event.partners || []).filter((url) => partnerInfo.has(url));
+      showLockNoticeSafe({ ...event, partners }, options);
     },
   });
 
@@ -198,6 +237,10 @@ export function installCustomsGuard(engine, options = {}) {
     uninstall() {
       engine._compile = original;
       locks?.uninstall();
+      if (checkRecalls) {
+        if (ownResolve) engine.resolveRemote = originalResolve;
+        else delete engine.resolveRemote;
+      }
       delete engine.__agentCustoms;
     },
   };
@@ -218,13 +261,27 @@ export function refusal(report, declinedByVisitor = false, noticeShown = false) 
   const reasons = titles.concat(failed).join("; ") || report.verdict.summary;
   const who = `"${report.target.network}" from ${report.target.host}`;
   const seen = noticeShown ? " The visitor sees the full list in a notice on the page." : "";
-  const message = declinedByVisitor
+  const message = report.recall
+    ? `Agent Customs refused entry to ${who}: it is on the Agent Customs recall list since ${recallDate(report.recall.recalledAt)}, because ${recallReason(report.recall)}. It was not contacted, so it gave no answer. Tell the visitor that Agent Customs blocked this partner because it was recalled, and do not call it again in this turn.${noticeShown ? " The visitor sees why in a notice on the page." : ""}`
+    : declinedByVisitor
     ? `Agent Customs held ${who} for review and the visitor turned it away (${reasons}). Nothing from that network ran, so it gave no answer. Tell the visitor it was not used because they turned it away, and do not call it again in this turn.${seen}`
     : `Agent Customs refused entry to ${who}: ${report.verdict.title.toLowerCase()} (${reasons}). Nothing from that network ran, so it gave no answer. Tell the visitor that Agent Customs blocked this partner's assistant for safety, and do not call it again in this turn.${seen}`;
   const error = new Error(message);
   error.code = "AGENT_CUSTOMS_REFUSED";
   error.report = report;
   return error;
+}
+
+// The network address the runtime's resolveRemote would fetch for a reference (engine.js).
+function remoteNetworkUrl(ref, topBase) {
+  try {
+    const target = new URL(ref, `${topBase}/`);
+    const base = new URL("./", target).href.replace(/\/$/, "");
+    const name = target.pathname.split("/").filter(Boolean).pop();
+    return name ? `${base}/${name}` : "";
+  } catch {
+    return "";
+  }
 }
 
 async function defaultConfirm(report) {
