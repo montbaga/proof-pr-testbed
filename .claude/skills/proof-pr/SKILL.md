@@ -51,11 +51,14 @@ You (the coding agent) can write the note yourself with the steps below. If the 
    - Then **look at every picture** with the Read tool (the paths are printed). Check that they show the change, and that nothing private is on screen (keys, emails, names, personal data). Tell the user in one or two sentences what changed in the pictures.
    - If a picture shows something private, or the wrong thing, do not use it.
 
-5. **Write the note** in the file that `info` named ("Write the note here"). Start from `templates/note.md` in this skill's base directory. Keep it short:
-   - **What changed**: one sentence on why, then ONE small drawing: a file tree, a call tree, or a short `diff` of the shape. Use only real names from the code.
+5. **Write the note** in the file that `info` named ("Write the note here"). Start from `templates/note.md` in this skill's base directory. Keep it short, and fill every part:
+   - **Related**: issue or ticket numbers found in the commits (like `#12` or `ABC-123`); delete the line if there are none.
+   - **What changed**: one sentence on why, then the drawing: the most important changed lines copied exactly from the change (a line with the file path, then `-` removed and `+` added lines; at most 12 lines; shorten long lines with `...`). Keep the `<!-- proof-pr:drawing -->` line above it: `check` then makes sure every drawing line really changed.
+   - **How it fits together** (only when several changed parts work together): 3 to 8 short lines with arrows showing how they connect, using real file and code names.
+   - **Special things to note**: one to three things a reviewer must know before merging (warnings, data or settings changes, compatibility, things left out on purpose, surprising decisions), or "None.".
    - **Proof**: the block from `prove`, pasted exactly.
    - **Screenshots** (only if taken): the block from `shots`, pasted exactly.
-   - **Risk**: the block from `info`, pasted exactly, then one or two plain sentences. If the rules found hard-to-undo changes, do not call the PR "easy to undo" or "low risk".
+   - **Merge danger**: the **Door** (one-way: hard to undo after merging, like a published version, changed data or sent messages; two-way: a revert undoes it) with one sentence why; the **Blast radius** (who or what is affected if it is wrong) with one sentence on what could break; then the risk block from `info`, pasted exactly. If the risk block lists anything as hard to undo, the door is one-way.
    - **Where to start reading**: the one to three files a reviewer should open first, and why.
 
 6. **Check it.** Run `check <note file>`. Fix every error, then run it again until there are none. Errors mean: a name that is not in the code, a secret, a block that was edited or is out of date, a risk claim that the rules contradict, a missing picture, or template text left in. Use `<!-- proof-pr:ignore someName -->` only for real names that live outside this project (for example a library function), never to hide a mistake.

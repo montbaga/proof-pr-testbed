@@ -30,6 +30,9 @@ const SKIP = new Set(
 const SAFE_CLAIM = /\b(two-way( door)?|easy to (undo|roll ?back|revert)|safe to merge|low[- ]risk|no risk|zero risk|risk[- ]free)\b/gi;
 // Template lines like "<One sentence: ...>" or "- <file>: <why start here>" left in by mistake.
 const PLACEHOLDER = /^\s*(?:-\s+)?<(?:[A-Z][a-z]+ [^>\n]*|file)>.*$/m;
+// The same, anywhere in a line or inside a code block: "<One sentence: ...>", "<file>", "<why start here>".
+// Real HTML and JSX (<details>, <Button onClick={...}>) never look like this: no capital word followed by plain words.
+const TEMPLATE_TEXT = /<(?:[A-Z][a-z]+(?: [a-z0-9,:;.'()/-]+){2,}[^<>={}\n]*|file|why start here)>/;
 const FENCE_RE = /^(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)\n\1[ \t]*$/gm;
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -131,7 +134,8 @@ export function checkNote(cwd, text, { base } = {}) {
 
   const outside = removeBlocks(md);
   const prose = outside.replace(FENCE_RE, '\n');
-  if (PLACEHOLDER.test(prose)) errors.push(`Template text is still in the note: "${PLACEHOLDER.exec(prose)[0].trim()}". Fill it in or remove it.`);
+  const leftover = PLACEHOLDER.exec(prose) ?? TEMPLATE_TEXT.exec(outside);
+  if (leftover) errors.push(`Template text is still in the note: "${leftover[0].trim().slice(0, 80)}". Fill it in or remove it.`);
 
   const baseRef = resolveBase(root, base);
   const ch = changeSet(root, baseRef);
