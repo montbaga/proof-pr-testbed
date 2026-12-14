@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { commonDir } from './git.mjs';
 
@@ -45,6 +45,28 @@ export function decidePlan({ mode = 'once', note = 'auto', keySet, readable = tr
     write: false,
     why: mode === 'every-push' ? 'the AI note is already for this commit' : 'the pull request already has an AI note (ask for a new one when you want it)',
   };
+}
+
+// When the AI step fails in a pipeline it has no login to say so on the pull request; it leaves the reason here,
+// and the posting step after it puts that in the comment (instead of "a note is being written").
+const failurePath = (root) => join(commonDir(root), 'proof-pr', 'note-failed.json');
+
+export function saveNoteFailure(root, { commit, reason }) {
+  const file = failurePath(root);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify({ commit, reason }, null, 2)}\n`);
+}
+
+export function readNoteFailure(root) {
+  try {
+    return JSON.parse(readFileSync(failurePath(root), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export function clearNoteFailure(root) {
+  rmSync(failurePath(root), { force: true });
 }
 
 export function savePlan(root, plan) {

@@ -7,7 +7,7 @@ import { checkNote, formatCheck } from './lib/check.mjs';
 import { postNote } from './lib/post.mjs';
 import { shots } from './lib/shots.mjs';
 import { setupCi } from './lib/setup.mjs';
-import { refresh, showNoteIsFresh, postNoteIntoChecks } from './lib/refresh.mjs';
+import { refresh, showNoteIsFresh, showNoteFailed, postNoteIntoChecks } from './lib/refresh.mjs';
 import { gate } from './lib/gate.mjs';
 import { writeNote } from './lib/note.mjs';
 import { ciDefaults, pipelineWarning } from './lib/scm.mjs';
@@ -200,18 +200,40 @@ async function main() {
       }
       console.log(`Writing the AI note: ${plan.why}.`);
     }
-    const r = await writeNote(cwd, {
-      base: args.base,
-      test: args.test,
-      noShots: args.noShots,
-      reuseOnly: args.reuseOnly,
-      log: (m) => console.log(m),
-    });
+    // In a pipeline (--reuse-only) a failure is written down for the posting step, which says so in the comment.
+    // With --auto the step still succeeds: the AI note is optional and must never turn the checks red.
+    const { repoRoot, git } = await import('./lib/git.mjs');
+    const { saveNoteFailure, clearNoteFailure } = await import('./lib/plan.mjs');
+    const { defaultNotePath } = await import('./lib/scm.mjs');
+    const { rmSync } = await import('node:fs');
+    const root = repoRoot(cwd);
+    const failed = (reason) => {
+      if (!args.reuseOnly) return 1;
+      rmSync(defaultNotePath(root), { force: true });
+      saveNoteFailure(root, { commit: git(root, ['rev-parse', 'HEAD']).trim(), reason });
+      console.log(pipelineWarning(`The AI note was not written: ${reason}`));
+      return args.auto ? 0 : 1;
+    };
+    clearNoteFailure(root);
+    let r;
+    try {
+      r = await writeNote(cwd, {
+        base: args.base,
+        test: args.test,
+        noShots: args.noShots,
+        reuseOnly: args.reuseOnly,
+        log: (m) => console.log(m),
+      });
+    } catch (e) {
+      if (!args.reuseOnly) throw e;
+      console.log(`Error: ${e.message}`);
+      return failed(e.message.replace(/\s+/g, ' ').slice(0, 200));
+    }
     console.log(`\nWrote the note with ${r.model} at ${r.service}: ${r.notePath}`);
     console.log(`Proof: ${r.proof ?? 'none'}. Screenshots: ${r.shots ? 'yes' : 'no'}.`);
     if (r.errors.length) {
       console.log(`\nThe note still has problems (it will not be posted until they are fixed):\n${r.errors.map((e) => `  - ${e}`).join('\n')}`);
-      return 1;
+      return failed('the note did not pass the checks; see the pipeline log');
     }
     console.log('Check: OK. See it with "post --open", post it with "post --yes".');
     return 0;
@@ -223,6 +245,20 @@ async function main() {
       const { defaultNotePath } = await import('./lib/scm.mjs');
       const { repoRoot } = await import('./lib/git.mjs');
       if (!existsSync(file ?? defaultNotePath(repoRoot(cwd)))) {
+        // The AI step failed in this run: the comment says so, instead of "a note is being written now".
+        const { readNoteFailure } = await import('./lib/plan.mjs');
+        const { git } = await import('./lib/git.mjs');
+        const root = repoRoot(cwd);
+        const failure = readNoteFailure(root);
+        if (failure?.commit === git(root, ['rev-parse', 'HEAD']).trim()) {
+          const { findSecrets } = await import('./lib/secrets.mjs');
+          const reason = findSecrets(failure.reason).length ? 'see the pipeline log' : failure.reason.replace(/\.$/, '');
+          try {
+            if (await showNoteFailed({ cwd, pr: args.pr, reason })) console.log('The comment now says the AI could not write the note this time.');
+          } catch (e) {
+            console.log(`Could not update the comment (${e.message}).`);
+          }
+        }
         console.log('No note to post.');
         return 0;
       }
