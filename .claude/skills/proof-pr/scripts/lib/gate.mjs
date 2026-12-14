@@ -5,12 +5,13 @@ const WRITE = new Set(['admin', 'maintain', 'write']);
 const TEAM = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 
 /**
- * GitHub only: decide whether this run should go ahead, and with or without the AI note.
- * - A push to a PR: checks only.
- * - A "/proof-pr" comment on a PR by someone with write access: checks, plus the AI note if the repo has a key.
- * - "/proof-pr refresh": checks only.
- * - Anyone else, or a PR from a fork: nothing runs (a fork's code must never run with this repo's secrets).
- * Writes run, ai, pr, sha and base for the next job.
+ * GitHub only: decide whether this run should go ahead, and what happens about the AI note (output "note"):
+ * - A push to a PR, or a PR marked ready for review: checks, and the AI note by the "ai": { "auto" } setting
+ *   ("auto": the checks step decides, for example once per PR, never on drafts). GitHub gives forks no secrets.
+ * - A "/proof-pr" comment on a PR by someone with write access: checks, plus a new AI note if the repo has a key ("request").
+ * - "/proof-pr refresh": checks only ("skip").
+ * - Anyone else, or a PR from a fork: nothing runs from a comment (a fork's code must never run with this repo's secrets).
+ * Writes run, ai, note, pr, sha and base for the next job.
  */
 export async function gate({ env = process.env, api } = {}) {
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
@@ -18,14 +19,16 @@ export async function gate({ env = process.env, api } = {}) {
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `${Object.entries(o).map(([k, v]) => `${k}=${v}`).join('\n')}\n`);
     return o;
   };
+  const hasAi = env.HAS_AI_KEY === 'true';
   if (event.pull_request) {
     return output({
       run: 'true',
-      ai: 'false',
+      ai: 'false', // "a team member asked for a note"; older workflows only look at this
+      note: hasAi ? 'auto' : 'skip',
       pr: event.pull_request.number,
       sha: event.pull_request.head.sha,
       base: event.pull_request.base.ref,
-      why: 'a push to the pull request',
+      why: event.action === 'ready_for_review' ? 'the pull request was marked ready for review' : 'a push to the pull request',
     });
   }
 
@@ -65,7 +68,6 @@ export async function gate({ env = process.env, api } = {}) {
   }
 
   const wantsAi = words[1] !== 'refresh';
-  const hasAi = env.HAS_AI_KEY === 'true';
   if (wantsAi && !hasAi) {
     await reply(
       'The AI note is turned off in this repo (there is no `PROOF_PR_AI_KEY` secret), so only the checks are refreshed. To turn it on, add that secret in Settings, Secrets and variables, Actions, and choose your AI model in `.proof-pr.json`.',
@@ -74,6 +76,7 @@ export async function gate({ env = process.env, api } = {}) {
   return output({
     run: 'true',
     ai: String(wantsAi && hasAi),
+    note: wantsAi && hasAi ? 'request' : 'skip',
     pr: number,
     sha: pr.head.sha,
     base: pr.base.ref,
