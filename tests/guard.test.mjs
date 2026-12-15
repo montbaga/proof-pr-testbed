@@ -8,6 +8,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { installCustomsGuard } from "../site/customs/guard.js";
 import { MemoryStorage, PinStore } from "../site/customs/pins.js";
+import { makeSigningKey } from "../site/customs/receipts.js";
+import { recallListFrom, signRecallList } from "../site/customs/recalls.js";
 import { Engine } from "../site/runtime/engine.js";
 import { AgentNetwork } from "../site/runtime/kernel.js";
 import { TraceBus } from "../site/runtime/trace.js";
@@ -28,8 +30,12 @@ const SHADY = `${RANGE}/shady_pizza/shady_pizza`;
 const serve = fsFetch({ [SITE]: path.join(ROOT, "site"), [RANGE]: path.join(ROOT, "range") });
 const requests = [];
 let rugPulled = false;
+// A recall list for the recall tests, served at RECALLS while recallBody is set.
+const RECALLS = "https://recalls.invalid/recalls.json";
+let recallBody = "";
 globalThis.fetch = async (url, init) => {
   requests.push(String(url));
+  if (String(url) === RECALLS) return recallBody ? { ok: true, status: 200, text: async () => recallBody } : { ok: false, status: 404, text: async () => "" };
   const target = rugPulled ? String(url).replace(`${RANGE}/sunny_bakery/`, `${RANGE}/rugpull/`) : String(url);
   return serve(target, init);
 };
@@ -203,6 +209,68 @@ test("installing twice reuses the guard, and uninstall restores the engine", asy
   assert.notEqual(engine._compile, original);
   a.uninstall();
   assert.equal(engine._compile, original);
+});
+
+// ---- Recalls (recalls.js) ------------------------------------------------------------
+
+const recallSigner = await makeSigningKey();
+const recallList = async (entries, key = recallSigner) =>
+  JSON.stringify(await signRecallList(recallListFrom(entries, { keyId: key.keyId }), key.privateJwk));
+const RECALL_OPTIONS = { recalls: RECALLS, recallKey: recallSigner.publicJwk };
+
+test("a recalled partner is refused after its consent card, before anything is fetched from it", async () => {
+  const store = new PinStore(new MemoryStorage());
+  recallBody = "";
+  await makeEngine({ store, officerSteps: SUNNY_CALL, peerSteps: [{ text: "Bread." }] }).engine.runTurn("What does Sunny Bakery offer?");
+  assert.ok(store.get(SUNNY), "approved on first use before the recall");
+
+  recallBody = await recallList([{ network: SUNNY, reason: "canary", recalledAt: "2026-12-09" }]);
+  const t = makeEngine({ store, officerSteps: SUNNY_CALL, peerSteps: [{ text: "Bread." }], guardOptions: RECALL_OPTIONS });
+  const before = requests.length;
+  await t.engine.runTurn("What does Sunny Bakery offer?");
+  assert.deepEqual(requests.slice(before), [RECALLS], "only the recall list was read, nothing from the partner");
+  assert.equal(t.consents.length, 1, "the consent card came first");
+  assert.equal(t.peer.calls.length, 0, "no partner agent ran");
+  assert.match(toolMessage(t.officer, 1), new RegExp(`Agent Customs refused entry to "sunny_bakery" from ${escapeRe(RANGE_HOST)}: it is on the Agent Customs recall list since 9 Dec 2026, because it was caught sending an assistant's secret instructions out \\(Lock 3, the canary\\)\\. It was not contacted`));
+  assert.match(toolMessage(t.officer, 1), /The visitor sees why in a notice on the page\./);
+  assert.equal(t.reports[0].verdict.code, "RECALLED");
+  assert.deepEqual(t.notices, [{ decision: "refused", pinned: false }]);
+  assert.equal(store.get(SUNNY), null, "a recalled network loses its approval");
+  recallBody = "";
+});
+
+test("the recall list is read once, and one that cannot be read or has another signer changes nothing", async () => {
+  for (const body of ["", await recallList([{ network: SUNNY, reason: "canary", recalledAt: "2026-12-09" }], await makeSigningKey())]) {
+    recallBody = body;
+    const t = makeEngine({
+      store: new PinStore(new MemoryStorage()),
+      officerSteps: [...SUNNY_CALL, ...SUNNY_CALL],
+      peerSteps: [{ text: "Bread." }, { text: "Cakes." }],
+      guardOptions: RECALL_OPTIONS,
+    });
+    const before = requests.length;
+    await t.engine.runTurn("What does Sunny Bakery offer?");
+    await t.engine.runTurn("And now?");
+    assert.equal(t.peer.calls.length, 2, "the partner ran both times");
+    assert.equal(t.reports[0].guard.decision, "admitted");
+    assert.equal(requests.slice(before).filter((u) => u === RECALLS).length, 1, "one read per page");
+  }
+  recallBody = "";
+});
+
+test("outside a browser the guard reads no recall list unless told where, and uninstall restores resolveRemote", async () => {
+  const t = makeEngine({ store: new PinStore(new MemoryStorage()), officerSteps: SUNNY_CALL, peerSteps: [{ text: "Bread." }] });
+  const before = requests.length;
+  await t.engine.runTurn("What does Sunny Bakery offer?");
+  assert.equal(requests.slice(before).filter((u) => u.endsWith("recalls.json")).length, 0);
+
+  const engine = new Engine({ originUrl: SITE, trace: new TraceBus() });
+  const resolve = engine.resolveRemote;
+  const guard = installCustomsGuard(engine, { store: new PinStore(new MemoryStorage()), ...RECALL_OPTIONS });
+  assert.notEqual(engine.resolveRemote, resolve);
+  guard.uninstall();
+  assert.equal(engine.resolveRemote, resolve);
+  assert.equal(Object.prototype.hasOwnProperty.call(engine, "resolveRemote"), false);
 });
 
 // ---- The locks (locks.js) ----------------------------------------------------------

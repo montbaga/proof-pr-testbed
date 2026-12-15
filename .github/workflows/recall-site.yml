@@ -1,0 +1,49 @@
+# The recall robot. Gathers every open recall request (the "Report an agent for recall" form,
+# opened from the "Report it" link in a canary notice) into one pull request that adds the
+# addresses to tools/recall-sites.json. See tools/recall-site.mjs.
+# - Runs when a request is opened, edited, reopened or closed, when the recall list changes on
+#   main, and when started by hand.
+# - The script reads the requests itself through the GitHub API; no request text is put into a
+#   command.
+# - It checks each address and inspects it again for the maintainer, then replies on each
+#   request. It cannot merge: a recall happens only when the maintainer merges.
+name: Recall a network
+
+on:
+  issues:
+    types: [opened, edited, reopened, closed]
+  push:
+    branches: [main]
+    paths: [tools/recall-sites.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+# One run at a time, in order, because every run rewrites the same pull request.
+concurrency:
+  group: recall-site
+  cancel-in-progress: false
+
+jobs:
+  queue:
+    # For requests, only those made with the form, and on an edit only when the text changed.
+    if: >-
+      github.event_name != 'issues' ||
+      (contains(github.event.issue.body, '### Partner address') &&
+       (github.event.action != 'edited' || github.event.changes.body != null))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check every open request and update the shared pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/recall-site.mjs

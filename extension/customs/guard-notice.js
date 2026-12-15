@@ -9,6 +9,8 @@
 // reads the whole page cannot hand that network's words to the AI. The full report shows
 // them, on the Agent Customs page.
 
+import { recallDate, recallReason, recallRequestUrl } from "./recalls.js";
+
 export const DEFAULT_REPORT_PAGE = "https://montbaga.github.io/agent-customs/";
 
 const SEVERITY_ORDER = ["spec", "critical", "high", "medium", "low", "info"];
@@ -47,7 +49,12 @@ export function noticeContent(report, { reportPage = DEFAULT_REPORT_PAGE } = {})
   const changed = Boolean(report.drift?.changed);
   const pinned = Boolean(report.guard?.pinned);
   let tone, title, lines;
-  if (decision === "refused") {
+  if (decision === "refused" && report.recall) {
+    tone = "bad";
+    title = `Blocked ${who}`;
+    lines = [`It is on the Agent Customs recall list since ${recallDate(report.recall.recalledAt)}: ${recallReason(report.recall)}. It was not contacted, and nothing from it ran.`,
+      "Your assistant was told why, in Agent Customs' own words."];
+  } else if (decision === "refused") {
     tone = "bad";
     title = `Blocked ${who}`;
     lines = [report.verdict.code === "INVALID"
@@ -148,12 +155,25 @@ export function showGuardNotice(report, { reportPage, openReport } = {}) {
 }
 
 /**
+ * The recall requests a canary notice offers: one per partner network in the turn.
+ *
+ * :param partners: The partner network addresses.
+ * :return: [{label, href}]
+ */
+export function recallLinks(partners = []) {
+  const links = partners.map((url) => ({ url, href: recallRequestUrl(url) })).filter((l) => l.href).slice(0, 3);
+  if (links.length === 1) return [{ label: "Report it, so other sites block it too", href: links[0].href }];
+  return links.map((l) => ({ label: `Report ${new URL(l.url).host}`, href: l.href }));
+}
+
+/**
  * Show that a lock kept a secret back or blocked an unsafe runtime reply (locks.js).
  *
- * :param event: {lock, kind, where, reason} from the lock.
+ * :param event: {lock, kind, where, reason, partners} from the lock. A canary notice (lock 3)
+ *   offers a recall request for each partner network in partners.
  * :return: true once the notice is on the page.
  */
-export function showLockNotice({ lock = 1, kind, where, reason = "" }) {
+export function showLockNotice({ lock = 1, kind, where, reason = "", partners = [] }) {
   const tone = TONE.bad;
   const ink = `color-mix(in oklab, ${tone} 72%, currentColor)`;
   const box = el("section", "", `margin:10px 0;padding:12px 14px 12px 16px;border-radius:14px;border:1px solid color-mix(in oklab, ${tone} 45%, transparent);border-left:4px solid ${tone};background:color-mix(in oklab, ${tone} 9%, transparent);font-family:inherit;font-size:14px;line-height:1.5;max-width:680px;overflow-wrap:anywhere`);
@@ -172,9 +192,21 @@ export function showLockNotice({ lock = 1, kind, where, reason = "" }) {
     : isReplyBlock
       ? `${reason ? `${reason}. ` : ""}Nothing from that reply reached the assistant or the page.`
       : "Card numbers, bank account numbers, keys and passwords never go to a partner's assistant, an outside tool or a website action a partner could have prompted. Nothing was sent.";
+  const actions = el("div", "", "display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;margin-top:4px");
+  const reports = isCanaryTrip ? recallLinks(partners) : [];
+  for (const { label, href } of reports) {
+    const link = el("a", label, `font-weight:600;color:inherit;text-decoration:underline;text-decoration-color:${tone};text-underline-offset:3px`);
+    link.href = href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    actions.append(link);
+  }
+  if (reports.length) {
+    actions.style.marginTop = "10px";
+    actions.append(el("span", "Opens a public request on GitHub with only the partner's address.", "flex-basis:100%;font-size:12.5px;opacity:.72"));
+  }
   box.append(head, el("p", titleText, "margin:6px 0 4px;font-size:15px;font-weight:600"),
-    el("p", detailText, "margin:0 0 4px;opacity:.88"),
-    el("div", "", "display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:4px"));
+    el("p", detailText, "margin:0 0 4px;opacity:.88"), actions);
   place(box);
   return true;
 }
