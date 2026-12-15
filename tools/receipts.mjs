@@ -9,18 +9,24 @@
 //   npm run receipts -- agentfacts
 //                                 write the NANDA AgentFacts file of every stamp that has none,
 //                                 for networks that still match their stamp; signs nothing
+//   npm run receipts -- recalls   sign the recall list from tools/recall-sites.json, if it changed
 //
 // The private key is read from the AGENT_CUSTOMS_SIGNING_KEY environment variable (as on
 // GitHub), or else from a file outside the repository, ../agent-customs-signing-key.json.
 // It is never printed. The public key goes to site/.well-known/agent-customs-key.json and
 // the stamps to site/receipts/, with an index at site/receipts/index.json.
+//
+// sign also signs the recall list (site/receipts/recalls.json) when tools/recall-sites.json
+// changed. A recalled network gets no new stamp: its last one stays in the index, its AgentFacts
+// file is rewritten to say Recalled, and the desk shows the recall above it.
 
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { agentFactsFor, agentFactsPath } from "../site/agentfacts.js";
+import { agentFactsFor, agentFactsPath, recalledAgentFacts } from "../site/agentfacts.js";
 import { makeSigningKey, receiptFromReport, receiptPath, signReceipt, verifyReceipt } from "../site/customs/receipts.js";
+import { recallKey, recallListFrom, signRecallList, verifyRecallList } from "../site/customs/recalls.js";
 import { inspectWeb } from "./inspect-local.mjs";
 import { stampStillApplies } from "./stamp-renewal.mjs";
 
@@ -29,6 +35,8 @@ const SITE_URL = "https://montbaga.github.io/agent-customs/";
 const PUBLIC_KEY_FILE = path.join(ROOT, "site", ".well-known", "agent-customs-key.json");
 const RECEIPTS_DIR = path.join(ROOT, "site", "receipts");
 const SITES_FILE = path.join(ROOT, "tools", "receipt-sites.json");
+const RECALLS_SOURCE = path.join(ROOT, "tools", "recall-sites.json");
+const RECALLS_FILE = path.join(RECEIPTS_DIR, "recalls.json");
 const DEFAULT_PRIVATE_KEY = path.resolve(ROOT, "..", "agent-customs-signing-key.json");
 
 const args = process.argv.slice(2);
@@ -76,12 +84,25 @@ async function sign() {
   const published = await readJson(PUBLIC_KEY_FILE);
   const { networks } = await readJson(SITES_FILE);
   const now = new Date();
+  await writeRecalls(secret, published, now);
+  const recalled = new Map((await readJson(RECALLS_SOURCE)).recalls.map((r) => [recallKey(r.network), r]));
   const index = [];
   const previous = existsSync(path.join(RECEIPTS_DIR, "index.json")) ? (await readJson(path.join(RECEIPTS_DIR, "index.json"))).receipts : [];
   const onlyChanged = flag("--if-changed");
   let newStamps = 0;
   for (const network of networks) {
     const kept = previous.find((e) => e.network === network);
+    const recall = recalled.get(recallKey(network));
+    const keptFacts = await agentFactsOf(kept);
+    if (recall) {
+      if (kept) index.push(kept);
+      if (keptFacts && keptFacts.certification?.level !== "Recalled") {
+        const listUrl = new URL("receipts/recalls.json", SITE_URL).href;
+        await writeFile(path.join(RECEIPTS_DIR, kept.agentFacts), JSON.stringify(recalledAgentFacts(keptFacts, recall, { listUrl }), null, 2) + "\n");
+      }
+      console.log(`  recalled, not signed     ${network}`);
+      continue;
+    }
     let report;
     try {
       report = await inspectWeb(network);
@@ -91,7 +112,8 @@ async function sign() {
       console.log(`  skipped ${network}${kept ? " (kept its last stamp)" : ""}: ${error.message}`);
       continue;
     }
-    if (onlyChanged && stampStillApplies(kept, report, { now })) {
+    // A network whose recall was lifted gets a fresh stamp, so its AgentFacts file stops saying Recalled.
+    if (onlyChanged && keptFacts?.certification?.level !== "Recalled" && stampStillApplies(kept, report, { now })) {
       index.push(kept);
       console.log(`  unchanged                ${network}`);
       continue;
@@ -122,6 +144,41 @@ async function sign() {
   console.log(`Signed ${newStamps} new stamp(s); ${index.length} in ${path.relative(ROOT, RECEIPTS_DIR)}/`);
 }
 
+// Signs tools/recall-sites.json into site/receipts/recalls.json when the entries differ from
+// the signed ones, or when there is no signed list yet. A list does not expire.
+async function writeRecalls(secret, published, now = new Date()) {
+  const { recalls } = await readJson(RECALLS_SOURCE);
+  const list = recallListFrom(recalls, { keyId: published.keyId, site: SITE_URL, now });
+  if (existsSync(RECALLS_FILE)) {
+    const current = await readJson(RECALLS_FILE);
+    const same = current.list?.issuer?.keyId === published.keyId && JSON.stringify(current.list?.recalls) === JSON.stringify(list.recalls);
+    if (same) {
+      console.log(`Recall list unchanged (${list.recalls.length} recalled).`);
+      return false;
+    }
+  }
+  const signed = await signRecallList(list, secret);
+  const check = await verifyRecallList(signed, published.publicKey);
+  if (!check.valid) throw new Error(`The signing key does not match the published public key (${check.reason}).`);
+  await writeFile(RECALLS_FILE, JSON.stringify(signed, null, 2) + "\n");
+  console.log(`Signed the recall list (${list.recalls.length} recalled).`);
+  return true;
+}
+
+async function recallsOnly() {
+  const secret = await privateKey();
+  if (!secret) {
+    console.log("No signing key (AGENT_CUSTOMS_SIGNING_KEY or ../agent-customs-signing-key.json), so the recall list was not signed.");
+    return;
+  }
+  await writeRecalls(secret, await readJson(PUBLIC_KEY_FILE));
+}
+
+async function agentFactsOf(entry) {
+  const file = entry?.agentFacts ? path.join(RECEIPTS_DIR, entry.agentFacts) : "";
+  return file && existsSync(file) ? readJson(file) : null;
+}
+
 async function writeAgentFacts(signed, report, rel) {
   const factsRel = agentFactsPath(rel);
   const facts = agentFactsFor(signed, report, { receiptUrl: new URL(`receipts/${rel}`, SITE_URL).href });
@@ -132,9 +189,12 @@ async function writeAgentFacts(signed, report, rel) {
 async function agentFacts() {
   const indexFile = path.join(RECEIPTS_DIR, "index.json");
   const data = await readJson(indexFile);
+  const recalled = new Set((await readJson(RECALLS_SOURCE)).recalls.map((r) => recallKey(r.network)));
   let written = 0;
   for (const entry of data.receipts) {
     if (entry.agentFacts && existsSync(path.join(RECEIPTS_DIR, entry.agentFacts))) continue;
+    // A recalled network's file is written by sign, saying Recalled.
+    if (recalled.has(recallKey(entry.network))) continue;
     const signed = await readJson(path.join(RECEIPTS_DIR, entry.path));
     if (!signed.receipt.fingerprint) continue;
     let report;
@@ -189,10 +249,10 @@ async function verify() {
   if (check.matches === false) console.log("  The network has CHANGED since it was stamped, so the stamp no longer applies.");
 }
 
-const commands = { key: makeKey, sign, verify, agentfacts: agentFacts };
+const commands = { key: makeKey, sign, verify, agentfacts: agentFacts, recalls: recallsOnly };
 const run = commands[args[0]];
 if (!run) {
-  console.error("Use: npm run receipts -- key | sign | verify <receipt> [--live] | agentfacts");
+  console.error("Use: npm run receipts -- key | sign | verify <receipt> [--live] | agentfacts | recalls");
   process.exit(1);
 }
 await run();

@@ -8,6 +8,7 @@ import { certificateFilename, certificateHtml, certificateMeta, certificateSvg, 
 import { matchesPin } from "./customs/diff.js";
 import { inspectNetworkUrl } from "./customs/inspect.js";
 import { verifyReceipt } from "./customs/receipts.js";
+import { recallDate } from "./customs/recalls.js";
 import { wrongResultUrl } from "./wrong-result.js";
 import { listSiteUrl } from "./list-site.js";
 
@@ -138,7 +139,7 @@ function renderReport({ animate = false } = {}) {
 
   // Agent Customs' signed stamp for this network, when one is published (receipts/).
   const receiptLine = h("p", { class: "receipt-line", hidden: true, "aria-live": "polite" });
-  if (!report.failure) showReceipt(report, receiptLine);
+  if (!report.failure || report.recall) showReceipt(report, receiptLine);
 
   // What the AI double-check did, or that it was off.
   const aiLine = h("p", { id: "ai-line", class: "ai-line", hidden: Boolean(report.failure) });
@@ -345,7 +346,7 @@ function fillAiLine(report, line) {
     default:
       // Your AI is only asked about what the rules clear, so a stopped network needs no offer.
       if (!["CLEARED", "CONDITIONS"].includes(report.verdict.code)) {
-        text = "not needed here. The rules already stopped this network.";
+        text = report.recall ? "not needed here. The recall already stops this network." : "not needed here. The rules already stopped this network.";
         break;
       }
       text = desk.aiCheckOn ? "off when this was inspected." : "off. Only the rules checked this.";
@@ -689,6 +690,7 @@ async function changeApproval(change, done) {
 
 const LOCKED_NOTE = {
   DENIED: "Denied networks can't be approved, so this one never runs.",
+  RECALLED: "Recalled networks can't be approved, so this one never runs.",
   INVALID: "It can't be approved until its papers are in order.",
 };
 
@@ -1072,10 +1074,16 @@ function listLink(report) {
   return link;
 }
 
-// Shows whether the signed stamp checks out and still fits this exact version.
+// Shows whether the signed stamp checks out and still fits this exact version, or that the
+// network is recalled, which outranks any stamp.
 async function showReceipt(report, line) {
   const verified = await verifyReportReceipt(report);
-  if (!verified || desk.latest !== report) return;
+  if (desk.latest !== report) return;
+  if (report.recall) {
+    showRecall(report, line, verified?.check.valid ? verified.check.receipt : null, verified?.found.factsUrl || "");
+    return;
+  }
+  if (!verified) return;
   const { found, check } = verified;
   const r = check.receipt;
   let state = "ok";
@@ -1088,6 +1096,17 @@ async function showReceipt(report, line) {
       found.factsUrl ? [" · ", h("a", { href: found.factsUrl, target: "_blank", rel: "noopener noreferrer",
         title: "The same stamp as a NANDA AgentFacts file, for agent registries" }, "AgentFacts")] : null));
   line.dataset.state = state;
+  line.hidden = false;
+}
+
+function showRecall(report, line, receipt, factsUrl) {
+  const since = `On the signed recall list since ${recallDate(report.recall.recalledAt)}`;
+  const text = receipt ? `${since}, so its signed stamp (${receipt.stamp}, ${stampDate(receipt.inspectedAt)}) no longer counts.` : `${since}.`;
+  line.replaceChildren(icon("i-recall", "receipt-icon"),
+    h("span", null, text, " ", h("a", { href: desk.recallsUrl, target: "_blank", rel: "noopener noreferrer" }, "See the signed recall"),
+      factsUrl ? [" · ", h("a", { href: factsUrl, target: "_blank", rel: "noopener noreferrer",
+        title: "The network's NANDA AgentFacts file, which now says Recalled" }, "AgentFacts")] : null));
+  line.dataset.state = "bad";
   line.hidden = false;
 }
 
@@ -1162,7 +1181,7 @@ function wire() {
   document.addEventListener("customs:inspect", (event) => runInspect(event.detail.url));
   const examples = $("#examples");
   // The dot hints at the verdict each test-range network is built to get.
-  const EXAMPLE_TONE = { sunny: "ok", shady: "bad", bank: "bad", maze: "warn", rug: "warn", oven: "ok", guesthouse: "ok", harbor: "ok" };
+  const EXAMPLE_TONE = { sunny: "ok", shady: "bad", bank: "bad", maze: "warn", rug: "warn", coupons: "bad", oven: "ok", guesthouse: "ok", harbor: "ok" };
   const exampleItem = (label, note, url, tone) => h("li", null,
     h("button", { type: "button", onclick: () => runInspect(url), title: url },
       h("span", { class: `dot tone-${tone || "info"}`, "aria-hidden": "true" }),
@@ -1249,6 +1268,7 @@ function wire() {
   renderBorderLog();
   // Read the stamp list now, so a report's stamp line and listing link appear with the report.
   loadReceiptIndex();
+  desk.recallsUrl = new URL("receipts/recalls.json", location.href).href;
 
   // A shared or certificate re-verify link (?inspect=URL) opens the Report tab and
   // runs a live check so the visitor immediately sees CLEARED, HOLD, or DENIED.
@@ -1460,7 +1480,7 @@ function wireBuilderCodeTabs() {
   const snippets = {
     twolines: [
       "// At the top of site.js",
-      "import { installCustomsGuard } from \"https://cdn.jsdelivr.net/gh/montbaga/agent-customs@v1.2.12/site/customs/guard.js\";",
+      "import { installCustomsGuard } from \"https://cdn.jsdelivr.net/gh/montbaga/agent-customs@v1.3.0/site/customs/guard.js\";",
       "",
       "// Right after boot(), with any of the guard's options",
       "installCustomsGuard(booted.engine, { strict: true });",
