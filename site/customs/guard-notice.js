@@ -10,6 +10,7 @@
 // them, on the Agent Customs page.
 
 import { recallDate, recallReason, recallRequestUrl } from "./recalls.js";
+import { tipFor } from "./tips.js";
 
 export const DEFAULT_REPORT_PAGE = "https://montbaga.github.io/agent-customs/";
 
@@ -21,6 +22,9 @@ const SEVERITY = {
   low: { label: "Low", color: "#9aa6bd" }, info: { label: "Info", color: "#9aa6bd" },
 };
 const SHOWN = 6; // items shown before "Show more"
+
+/** A safety tip for today, to show under a decision. */
+export const todaysTip = (date = new Date()) => tipFor(date.getDate());
 
 /**
  * The Agent Customs page that shows the full report, with the network's address filled in.
